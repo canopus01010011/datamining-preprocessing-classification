@@ -1,0 +1,10 @@
+[33mcommit 46579ee9f385a627b7258b049ede1021351fae73[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mdata_loader[m[33m)[m
+Merge: b52b332 78cbc48
+Author:     Souheil <souheilsouhil1@email.com>
+AuthorDate: Sat Dec 5 00:06:07 2026 +0100
+Commit:     Souheil <souheilsouhil1@email.com>
+CommitDate: Sat Dec 5 00:15:56 2026 +0100
+
+    Merge main into data_loader
+    
+    Preserve main branch metadata while integrating the Explore module and loader work.
