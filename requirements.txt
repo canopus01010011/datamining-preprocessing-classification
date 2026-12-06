@@ -1,0 +1,15 @@
+# Tested with Python 3.13 and: streamlit 1.68.0, pandas 3.0.5, numpy 2.5.3,
+# scipy 1.18.1, scikit-learn 1.9.1, matplotlib 3.11.2, seaborn 0.13.2,
+# plotly 7.2.0, openpyxl 3.1.5, xlrd 2.0.2.
+# Streamlit >= 1.50 is needed for the theme options in .streamlit/config.toml
+# ([theme.sidebar], font URL) and for width="stretch" on widgets.
+streamlit>=1.50,<2.0
+pandas>=2.1
+numpy>=1.26
+scipy>=1.11          # ARFF reading (scipy.io.arff, modules/data_loader.py)
+scikit-learn>=1.4
+matplotlib>=3.8      # charts in modules/explore.py
+seaborn>=0.13        # charts in modules/explore.py
+plotly>=5.22         # charts drawn by the interface (evaluation, prediction)
+openpyxl>=3.1        # .xlsx reading
+xlrd>=2.0            # legacy .xls reading
