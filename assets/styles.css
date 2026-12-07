@@ -1,0 +1,614 @@
+/* =============================================================================
+   Quarry - global stylesheet
+   Injected once per run by ui.components.inject_css().
+
+   STREAMLIT SELECTORS WE RELY ON (re-check these after a Streamlit upgrade)
+   -------------------------------------------------------------------------
+   Stable, documented-ish hooks:
+     .st-key-<key>                         class added to any element/container
+                                           created with key="<key>" (>= 1.37)
+     [data-testid="stSidebar"]             sidebar root
+     [data-testid="stHeader"]              top bar (kept, made transparent)
+     [data-testid="stMainBlockContainer"]  main column (falls back to .block-container)
+     [data-testid="stBaseButton-primary"|"-secondary"]   buttons
+     [data-testid="stFileUploaderDropzone"]  drag-and-drop zone
+     [data-testid="stExpander"]            expander
+     [data-baseweb="tab"]/[role="tab"]     tabs (BaseWeb, ARIA attribute)
+     [role="radiogroup"]                   radio groups (ARIA attribute)
+     [data-testid="stRadioOption"][data-selected="true"]  radio options
+     [data-testid="stMetric" | "stMetricLabel" | "stMetricValue" | "stMetricDelta"]
+     [data-testid="stAlert"]               st.info / st.success / ... (colours via config.toml)
+   We avoid generated class names (e.g. .css-1x2y3z / .e1abc) entirely.
+   Everything prefixed .q- is our own markup from ui/components.py.
+   ========================================================================== */
+
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap");
+
+/* ---------------------------------------------------------------- tokens */
+:root {
+  /* Palette (the only hues allowed) */
+  --q-carbon:   #101114;
+  --q-mist:     #EEF0F2;
+  --q-electric: #2547E8;
+  --q-violet:   #5F31C4;
+  --q-lime:     #C6F04A;
+  --q-steel:    #55606D;
+  --q-white:    #FFFFFF;
+
+  /* Transparent tints of palette colours (surfaces, borders, hovers) */
+  --q-electric-06: rgba(37, 71, 232, 0.06);
+  --q-electric-12: rgba(37, 71, 232, 0.12);
+  --q-violet-08:   rgba(95, 49, 196, 0.08);
+  --q-violet-14:   rgba(95, 49, 196, 0.14);
+  --q-lime-30:     rgba(198, 240, 74, 0.30);
+  --q-steel-10:    rgba(85, 96, 109, 0.10);
+  --q-steel-20:    rgba(85, 96, 109, 0.20);
+  --q-mist-06:     rgba(238, 240, 242, 0.06);
+  --q-mist-12:     rgba(238, 240, 242, 0.12);
+  --q-mist-70:     rgba(238, 240, 242, 0.72);   /* >= 7:1 on Carbon */
+
+  /* Semantic aliases */
+  --q-text: var(--q-carbon);
+  --q-text-muted: var(--q-steel);
+  --q-surface: var(--q-white);
+  --q-border: var(--q-steel-20);
+  --q-focus: var(--q-electric);
+
+  /* Typography scale (Inter, ratio ~1.25 with a jump for display sizes) */
+  --q-font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --q-fs-display: 2.75rem;   /* page title   44px / 800 */
+  --q-fs-h2: 1.5rem;         /* section      24px / 700 */
+  --q-fs-h3: 1.125rem;       /* card title   18px / 650 */
+  --q-fs-body: 0.95rem;      /* body         15px / 400 */
+  --q-fs-small: 0.8125rem;   /* captions     13px / 500 */
+  --q-fs-overline: 0.6875rem;/* badges       11px / 700, +0.14em, UPPERCASE */
+  --q-fs-metric: 2rem;       /* KPI values   32px / 750 */
+
+  /* Shape and depth */
+  --q-r-sm: 8px;
+  --q-r-md: 10px;
+  --q-r-lg: 12px;
+  --q-r-pill: 999px;
+  --q-shadow-sm: 0 1px 2px rgba(16, 17, 20, 0.04), 0 1px 1px rgba(16, 17, 20, 0.03);
+  --q-shadow-md: 0 6px 24px rgba(16, 17, 20, 0.06);
+
+  /* Spacing (4px grid) */
+  --q-s1: 4px; --q-s2: 8px; --q-s3: 12px; --q-s4: 16px;
+  --q-s5: 24px; --q-s6: 32px; --q-s7: 48px;
+}
+
+/* ---------------------------------------------------------------- base */
+html, body, .stApp, .stApp button, .stApp input, .stApp textarea, .stApp select {
+  font-family: var(--q-font);
+}
+/* Material Symbols icons are ligature glyphs: never override their font. */
+.stApp [data-testid="stIconMaterial"] { font-family: "Material Symbols Rounded" !important; }
+.stApp { background: var(--q-mist); color: var(--q-text); }
+
+/* Transparent top bar, no rainbow decoration line. The header is KEPT because
+   it hosts the sidebar expand button on small screens. */
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stDecoration"] { display: none; }
+
+/* Main column width and breathing room */
+[data-testid="stMainBlockContainer"], .block-container {
+  max-width: 1240px;
+  padding-top: 2.5rem;
+  padding-bottom: 4rem;
+}
+
+/* Hide the auto "link to heading" icons next to our headings */
+[data-testid="stHeaderActionElements"] { display: none; }
+
+/* Keyboard focus: always visible, 3px Electric ring (WCAG 2.4.7 / 2.4.11). */
+.stApp :focus-visible {
+  outline: 3px solid var(--q-focus) !important;
+  outline-offset: 2px !important;
+  border-radius: var(--q-r-sm);
+}
+[data-testid="stSidebar"] :focus-visible {
+  outline-color: var(--q-lime) !important;   /* Lime ring on Carbon */
+}
+
+/* ---------------------------------------------------------------- buttons */
+.stApp button[data-testid^="stBaseButton"] {
+  font-weight: 600;
+  border-radius: var(--q-r-md);
+  min-height: 2.6rem;
+  transition: background-color .15s ease, border-color .15s ease, transform .05s ease;
+}
+.stApp button[data-testid^="stBaseButton"]:active { transform: translateY(1px); }
+/* ^= also matches "stBaseButton-primaryFormSubmit" (form submit buttons) */
+.stApp button[data-testid^="stBaseButton-primary"] {
+  background: var(--q-electric);
+  border: 1px solid var(--q-electric);
+  color: var(--q-mist);
+}
+.stApp button[data-testid^="stBaseButton-primary"]:hover {
+  background: var(--q-violet);
+  border-color: var(--q-violet);
+  color: var(--q-mist);
+}
+.stApp button[data-testid^="stBaseButton-secondary"] {
+  background: var(--q-white);
+  border: 1px solid var(--q-steel-20);
+  color: var(--q-carbon);
+}
+.stApp button[data-testid^="stBaseButton-secondary"]:hover {
+  border-color: var(--q-electric);
+  color: var(--q-electric);
+}
+.stApp button[data-testid^="stBaseButton"]:disabled {
+  background: var(--q-steel-10);
+  border-color: transparent;
+  color: var(--q-steel);
+  cursor: not-allowed;
+}
+
+/* Lime "energy" CTA: wrap a button in a container with key starting "cta-lime" */
+[class*="st-key-cta-lime"] button[data-testid^="stBaseButton"] {
+  background: var(--q-lime);
+  border: 1px solid var(--q-carbon);
+  color: var(--q-carbon);   /* Carbon on Lime: 14.3:1 */
+}
+[class*="st-key-cta-lime"] button[data-testid^="stBaseButton"]:hover {
+  background: var(--q-carbon);
+  color: var(--q-lime);
+}
+
+/* ---------------------------------------------------------------- inputs */
+.stApp [data-baseweb="select"] > div,
+.stApp [data-baseweb="input"],
+.stApp [data-baseweb="base-input"] {
+  border-radius: var(--q-r-md);
+}
+.stApp label p { font-weight: 600; font-size: var(--q-fs-small); color: var(--q-carbon); }
+/* Multiselect chips: soft Electric instead of default red */
+.stApp [data-baseweb="tag"] {
+  background: var(--q-electric-12) !important;
+  color: var(--q-electric) !important;
+  border-radius: var(--q-r-pill) !important;
+  font-weight: 600;
+}
+.stApp [data-baseweb="tag"] span { color: var(--q-electric) !important; }
+
+/* ---------------------------------------------------------------- tabs */
+.stApp [data-baseweb="tab-list"] {
+  gap: var(--q-s1);
+  border-bottom: 1px solid var(--q-border);
+}
+.stApp button[role="tab"] {
+  font-weight: 600;
+  padding: var(--q-s2) var(--q-s4);
+  border-radius: var(--q-r-sm) var(--q-r-sm) 0 0;
+  color: var(--q-steel);
+}
+.stApp button[role="tab"][aria-selected="true"] { color: var(--q-electric); }
+.stApp button[role="tab"]:hover { background: var(--q-electric-06); color: var(--q-electric); }
+.stApp [data-baseweb="tab-highlight"] { background-color: var(--q-electric); height: 3px; }
+
+/* ---------------------------------------------------------------- expander */
+.stApp [data-testid="stExpander"] details {
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-r-md);
+  background: var(--q-white);
+}
+.stApp [data-testid="stExpander"] summary { font-weight: 600; }
+.stApp [data-testid="stExpander"] summary:hover { color: var(--q-electric); }
+
+/* ---------------------------------------------------------------- file uploader */
+.stApp [data-testid="stFileUploaderDropzone"] {
+  background: var(--q-white);
+  border: 2px dashed var(--q-steel-20);
+  border-radius: var(--q-r-lg);
+  padding: var(--q-s6) var(--q-s5);
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.stApp [data-testid="stFileUploaderDropzone"]:hover,
+.stApp [data-testid="stFileUploaderDropzone"]:focus-within {
+  border-color: var(--q-electric);
+  background: var(--q-electric-06);
+}
+
+/* ---------------------------------------------------------------- dataframes */
+[class*="st-key-q-df"] [data-testid="stDataFrame"],
+.stApp [data-testid="stDataFrame"] {
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-r-md);
+  overflow: hidden;
+  background: var(--q-white);
+}
+
+/* ---------------------------------------------------------------- cards
+   Any st.container(key="card-...") becomes a card. */
+[class*="st-key-card"] {
+  background: var(--q-surface);
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-r-lg);
+  box-shadow: var(--q-shadow-sm);
+  padding: var(--q-s5);
+}
+[class*="st-key-card-active"] {
+  border-color: var(--q-electric);
+  box-shadow: 0 0 0 3px var(--q-electric-12), var(--q-shadow-sm);
+}
+[class*="st-key-card-done"] { border-color: var(--q-carbon); }
+
+/* Selectable technique list rendered as cards (st.radio inside key="op-picker").
+   Radio DOM (Streamlit >= 1.50): [data-testid="stRadioOption"] labels carrying
+   data-selected="true" when chosen. */
+[class*="st-key-op-picker"] [role="radiogroup"] { gap: var(--q-s2); width: 100%; }
+[class*="st-key-op-picker"] [role="radiogroup"] > * { width: 100%; }
+[class*="st-key-op-picker"] [data-testid="stRadioOption"] {
+  width: 100%;
+  margin: 0;
+  padding: var(--q-s3) var(--q-s4);
+  background: var(--q-white);
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-r-md);
+  transition: border-color .15s ease, background-color .15s ease;
+}
+[class*="st-key-op-picker"] [data-testid="stRadioOption"]:hover { border-color: var(--q-electric); }
+[class*="st-key-op-picker"] [data-testid="stRadioOption"][data-selected="true"] {
+  border-color: var(--q-electric);
+  background: var(--q-electric-06);
+  box-shadow: inset 3px 0 0 var(--q-electric);
+}
+[class*="st-key-op-picker"] [data-testid="stRadioOption"] p { font-weight: 600; }
+
+/* ======================================================================
+   modules/explore.py (teammate's file, NOT edited) - styled from here.
+   Hooks: its widget keys are prefixed "exp_" (render_explore(key="exp")),
+   so Streamlit adds classes like .st-key-exp_section. Everything else is
+   scoped to our wrapper card .st-key-card-explore.
+   ====================================================================== */
+
+/* Section selector (st.radio key "exp_section") -> pill tab bar */
+.st-key-exp_section [data-testid="stWidgetLabel"] p {
+  font-size: var(--q-fs-overline); font-weight: 700; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--q-steel);
+}
+.st-key-exp_section [role="radiogroup"] { gap: var(--q-s2); flex-wrap: wrap; }
+.st-key-exp_section [data-testid="stRadioOption"] {
+  padding: 6px 14px; margin: 0;
+  background: var(--q-white); border: 1px solid var(--q-border); border-radius: var(--q-r-pill);
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.st-key-exp_section [data-testid="stRadioOption"] > div > div:first-child { display: none; } /* radio dot */
+.st-key-exp_section [data-testid="stRadioOption"] p { font-weight: 600; font-size: .875rem; color: var(--q-carbon); }
+.st-key-exp_section [data-testid="stRadioOption"]:hover { border-color: var(--q-electric); }
+.st-key-exp_section [data-testid="stRadioOption"]:hover p { color: var(--q-electric); }
+.st-key-exp_section [data-testid="stRadioOption"][data-selected="true"] {
+  background: var(--q-electric); border-color: var(--q-electric);
+}
+.st-key-exp_section [data-testid="stRadioOption"][data-selected="true"] p { color: var(--q-mist); }
+.st-key-exp_section [data-testid="stRadioOption"]:has(input:focus-visible) {
+  outline: 3px solid var(--q-focus); outline-offset: 2px;
+}
+
+/* Other radios inside explore (chart pickers...): Electric selection */
+[class*="st-key-card-explore"] [data-testid="stRadioOption"] p { font-weight: 500; }
+
+/* st.metric -> metric card */
+.stApp [data-testid="stMetric"] {
+  background: var(--q-white); border: 1px solid var(--q-border); border-radius: var(--q-r-lg);
+  padding: var(--q-s4) var(--q-s5); box-shadow: var(--q-shadow-sm);
+  border-top: 4px solid var(--q-electric);
+}
+.stApp [data-testid="stMetricLabel"] p {
+  font-size: var(--q-fs-overline); font-weight: 700; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--q-steel);
+}
+.stApp [data-testid="stMetricValue"] {
+  font-size: 1.75rem; font-weight: 750; letter-spacing: -0.03em; color: var(--q-carbon);
+  font-variant-numeric: tabular-nums;
+}
+.stApp [data-testid="stMetricDelta"] { color: var(--q-steel) !important; font-weight: 500; }
+.stApp [data-testid="stMetricDelta"] svg { display: none; }
+
+/* Headings, dividers, alerts and charts inside the explore card */
+[class*="st-key-card-explore"] h3 {
+  font-size: var(--q-fs-h3); font-weight: 700; letter-spacing: -0.01em; padding-top: var(--q-s3);
+}
+[class*="st-key-card-explore"] hr { border-color: var(--q-steel-20); margin: var(--q-s2) 0; }
+.stApp [data-testid="stAlert"] > div,
+.stApp [data-testid="stAlertContainer"] { border-radius: var(--q-r-md); }
+[class*="st-key-card-explore"] [data-testid="stImage"] img,
+[class*="st-key-card-explore"] img { border-radius: var(--q-r-md); }
+
+/* ---------------------------------------------------------------- sidebar */
+[data-testid="stSidebar"] {
+  background: var(--q-carbon);
+  border-right: 1px solid var(--q-mist-12);
+}
+[data-testid="stSidebar"] * { color: var(--q-mist); }
+[data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding-top: var(--q-s2); }
+
+/* Stepper buttons: containers keyed "nav-<status>-<step>" */
+[data-testid="stSidebar"] [class*="st-key-nav-"] button {
+  justify-content: flex-start;
+  width: 100%;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--q-r-md);
+  padding: 0.55rem 0.75rem;
+  min-height: 2.75rem;
+  color: var(--q-mist);
+  text-align: left;
+}
+[data-testid="stSidebar"] [class*="st-key-nav-"] button > div { justify-content: flex-start; width: 100%; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button p { font-weight: 600; font-size: 0.92rem; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button:hover:not(:disabled) {
+  background: var(--q-mist-06);
+  border-color: var(--q-mist-12);
+  color: var(--q-mist);
+}
+/* status tag on the right, so state is never conveyed by colour alone */
+[data-testid="stSidebar"] [class*="st-key-nav-"] button::after {
+  margin-left: auto;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  padding: 2px 8px;
+  border-radius: var(--q-r-pill);
+}
+[data-testid="stSidebar"] [class*="st-key-nav-current-"] button {
+  background: var(--q-mist-12);
+  border-color: var(--q-mist-12);
+  box-shadow: inset 3px 0 0 var(--q-mist);
+}
+[data-testid="stSidebar"] [class*="st-key-nav-current-"] button::after {
+  content: "NOW"; background: var(--q-mist); color: var(--q-carbon);
+}
+[data-testid="stSidebar"] [class*="st-key-nav-done-"] button::after {
+  content: "DONE"; background: var(--q-lime); color: var(--q-carbon);
+}
+[data-testid="stSidebar"] [class*="st-key-nav-done-"] button [data-testid="stIconMaterial"] {
+  color: var(--q-lime);
+}
+[data-testid="stSidebar"] [class*="st-key-nav-locked-"] button,
+[data-testid="stSidebar"] [class*="st-key-nav-locked-"] button:disabled {
+  background: transparent;
+  color: var(--q-mist-70);
+  opacity: 1;
+}
+[data-testid="stSidebar"] [class*="st-key-nav-locked-"] button * { color: var(--q-mist-70); }
+[data-testid="stSidebar"] [class*="st-key-nav-locked-"] button::after {
+  content: "LOCKED"; border: 1px solid var(--q-mist-12); color: var(--q-mist-70);
+}
+/* tighten the vertical gap between stepper rows */
+[data-testid="stSidebar"] [class*="st-key-stepper"] { gap: 0.25rem; }
+
+/* Sidebar secondary buttons (e.g. "Clear dataset") */
+[data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"] {
+  background: transparent;
+  border: 1px solid var(--q-mist-12);
+  color: var(--q-mist);
+}
+[data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"]:hover {
+  border-color: var(--q-lime);
+  color: var(--q-lime);
+}
+
+/* ======================================================================
+   Custom components (.q-*) - markup generated in ui/components.py
+   ====================================================================== */
+
+/* Brand */
+.q-brand { display: flex; align-items: center; gap: var(--q-s3); padding: var(--q-s2) 0 var(--q-s5); }
+.q-brand__name { font-size: 1.35rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
+.q-brand__tag { font-size: var(--q-fs-small); color: var(--q-mist-70); margin-top: 4px; }
+
+/* Overline / section label */
+.q-overline {
+  font-size: var(--q-fs-overline);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--q-steel);
+  margin: 0;
+}
+[data-testid="stSidebar"] .q-overline { color: var(--q-mist-70); margin: var(--q-s2) 0 var(--q-s2) 0.75rem; }
+
+/* Badges / pills */
+.q-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--q-fs-overline); font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 4px 10px; border-radius: var(--q-r-pill);
+  line-height: 1.3; white-space: nowrap; vertical-align: middle;
+}
+.q-badge svg { width: 12px; height: 12px; }
+.q-badge--electric { background: var(--q-electric); color: var(--q-mist); }
+.q-badge--violet   { background: var(--q-violet);   color: var(--q-mist); }
+.q-badge--lime     { background: var(--q-lime);     color: var(--q-carbon); }
+.q-badge--carbon   { background: var(--q-carbon);   color: var(--q-mist); }
+.q-badge--soft     { background: var(--q-electric-12); color: var(--q-electric); }
+.q-badge--outline  { background: transparent; color: var(--q-steel); box-shadow: inset 0 0 0 1px var(--q-steel-20); }
+.q-badges { display: flex; flex-wrap: wrap; gap: var(--q-s2); }
+
+/* Page header */
+.q-page-header { margin: 0 0 var(--q-s6); }
+.q-page-header__meta { display: flex; align-items: center; gap: var(--q-s3); margin-bottom: var(--q-s3); }
+.q-page-header__crumb { font-size: var(--q-fs-small); font-weight: 600; color: var(--q-steel); }
+.q-page-header h1 {
+  font-size: var(--q-fs-display); font-weight: 800; letter-spacing: -0.035em;
+  line-height: 1.05; margin: 0; padding: 0; color: var(--q-carbon);
+}
+.q-page-header p { font-size: 1.05rem; color: var(--q-steel); margin: var(--q-s3) 0 0; max-width: 680px; }
+
+/* Section title */
+.q-section { margin: var(--q-s6) 0 var(--q-s3); }
+.q-section h2 { font-size: var(--q-fs-h2); font-weight: 700; letter-spacing: -0.02em; margin: 4px 0 0; padding: 0; }
+.q-section p { color: var(--q-steel); margin: 4px 0 0; font-size: var(--q-fs-body); }
+
+/* Card title (inside keyed card containers) */
+.q-card-title { display: flex; align-items: flex-start; gap: var(--q-s3); }
+.q-card-title__icon {
+  flex: none; width: 36px; height: 36px; border-radius: var(--q-r-md);
+  display: grid; place-items: center;
+  background: var(--q-violet-08); color: var(--q-violet);
+}
+.q-card-title__icon svg { width: 18px; height: 18px; }
+.q-card-title h3 { font-size: var(--q-fs-h3); font-weight: 700; margin: 0; padding: 0; letter-spacing: -0.01em; }
+.q-card-title p { font-size: var(--q-fs-small); color: var(--q-steel); margin: 2px 0 0; }
+.q-card-title__right { margin-left: auto; }
+
+/* Static HTML card */
+.q-card {
+  background: var(--q-surface); border: 1px solid var(--q-border);
+  border-radius: var(--q-r-lg); box-shadow: var(--q-shadow-sm); padding: var(--q-s5);
+}
+
+/* Metric card */
+.q-metric {
+  position: relative; background: var(--q-surface);
+  border: 1px solid var(--q-border); border-radius: var(--q-r-lg);
+  box-shadow: var(--q-shadow-sm); padding: var(--q-s4) var(--q-s5) var(--q-s4);
+  min-height: 132px; overflow: hidden;
+}
+.q-metric::before {   /* accent bar */
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--q-accent, var(--q-electric));
+}
+.q-metric__top { display: flex; align-items: center; gap: var(--q-s2); color: var(--q-steel); }
+.q-metric__top svg { width: 16px; height: 16px; color: var(--q-accent-ink, var(--q-electric)); }
+.q-metric__value {
+  font-size: var(--q-fs-metric); font-weight: 750; letter-spacing: -0.03em;
+  color: var(--q-carbon); margin-top: var(--q-s2); line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.q-metric__foot { font-size: var(--q-fs-small); color: var(--q-steel); margin-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.q-metric--electric { --q-accent: var(--q-electric); --q-accent-ink: var(--q-electric); }
+.q-metric--violet   { --q-accent: var(--q-violet);   --q-accent-ink: var(--q-violet); }
+.q-metric--lime     { --q-accent: var(--q-lime);     --q-accent-ink: var(--q-carbon); }
+.q-metric--steel    { --q-accent: var(--q-steel);    --q-accent-ink: var(--q-steel); }
+
+/* Banners: icon + uppercase label + text, never colour alone */
+.q-banner {
+  display: flex; gap: var(--q-s3); align-items: flex-start;
+  padding: var(--q-s4) var(--q-s4);
+  border-radius: var(--q-r-md); border: 1px solid; margin: var(--q-s2) 0;
+}
+.q-banner__icon { flex: none; width: 28px; height: 28px; border-radius: var(--q-r-pill); display: grid; place-items: center; }
+.q-banner__icon svg { width: 16px; height: 16px; }
+.q-banner__label { font-size: var(--q-fs-overline); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+.q-banner__title { font-weight: 700; margin: 2px 0 0; }
+.q-banner__text { font-size: var(--q-fs-small); margin: 2px 0 0; }
+.q-banner--info    { background: var(--q-electric-06); border-color: var(--q-electric-12); color: var(--q-carbon); }
+.q-banner--info .q-banner__icon { background: var(--q-electric); color: var(--q-mist); }
+.q-banner--info .q-banner__label { color: var(--q-electric); }
+.q-banner--success { background: var(--q-lime-30); border-color: var(--q-lime); color: var(--q-carbon); }
+.q-banner--success .q-banner__icon { background: var(--q-carbon); color: var(--q-lime); }
+.q-banner--warning { background: var(--q-violet-08); border-color: var(--q-violet-14); color: var(--q-carbon); }
+.q-banner--warning .q-banner__icon { background: var(--q-violet); color: var(--q-mist); }
+.q-banner--warning .q-banner__label { color: var(--q-violet); }
+.q-banner--error   { background: var(--q-carbon); border-color: var(--q-carbon); color: var(--q-mist); }
+.q-banner--error .q-banner__icon { background: var(--q-mist); color: var(--q-carbon); }
+.q-banner--error .q-banner__label { color: var(--q-lime); }
+
+/* Empty state */
+.q-empty {
+  text-align: center; padding: var(--q-s7) var(--q-s5);
+  background: var(--q-surface); border: 1px dashed var(--q-steel-20);
+  border-radius: var(--q-r-lg);
+}
+.q-empty__icon {
+  width: 56px; height: 56px; margin: 0 auto var(--q-s4); border-radius: 16px;
+  display: grid; place-items: center; background: var(--q-violet-08); color: var(--q-violet);
+}
+.q-empty__icon svg { width: 26px; height: 26px; }
+.q-empty h3 { font-size: 1.25rem; font-weight: 700; margin: 0; padding: 0; }
+.q-empty p { color: var(--q-steel); max-width: 440px; margin: var(--q-s2) auto 0; }
+
+/* "Not implemented yet" placeholder (core function / registry missing) */
+.q-pending {
+  display: flex; gap: var(--q-s4); align-items: flex-start;
+  background: var(--q-surface); border: 1px dashed var(--q-violet);
+  border-radius: var(--q-r-lg); padding: var(--q-s5); margin: var(--q-s2) 0;
+}
+.q-pending__icon {
+  flex: none; width: 44px; height: 44px; border-radius: var(--q-r-md);
+  display: grid; place-items: center; background: var(--q-violet-08); color: var(--q-violet);
+}
+.q-pending__icon svg { width: 22px; height: 22px; }
+.q-pending h3 { font-size: 1.05rem; font-weight: 700; margin: 10px 0 0; padding: 0; color: var(--q-carbon); }
+.q-pending p { font-size: var(--q-fs-small); color: var(--q-steel); margin: 4px 0 0; }
+.q-pending code { font-size: 0.8rem; color: var(--q-violet); background: var(--q-violet-08);
+  padding: 1px 6px; border-radius: 6px; }
+.q-pending__todo { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem !important; }
+
+/* Key-value list (file summary, dataset mini-card) */
+.stApp .q-kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: var(--q-s4) 0 0; font-size: var(--q-fs-small); }
+.stApp .q-kv dt, .stApp .q-kv dd { font-size: inherit; }
+.q-kv dt { color: var(--q-steel); font-weight: 500; }
+.q-kv dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.q-mini { background: var(--q-mist-06); border: 1px solid var(--q-mist-12); border-radius: var(--q-r-md); padding: var(--q-s3) var(--q-s4); }
+.stApp .q-mini .q-kv { font-size: 0.8rem; margin-top: var(--q-s2); gap: 6px 12px; }
+.q-mini .q-kv dt { color: var(--q-mist-70); }
+.q-mini__name { font-weight: 700; font-size: 0.9rem; word-break: break-all; }
+
+/* Progress (sidebar) */
+.q-progress { margin: var(--q-s4) 0.75rem var(--q-s2); }
+.q-progress__bar { height: 6px; border-radius: var(--q-r-pill); background: var(--q-mist-12); overflow: hidden; }
+.q-progress__fill { height: 100%; background: var(--q-lime); border-radius: var(--q-r-pill); }
+.q-progress__text { font-size: 0.75rem; color: var(--q-mist-70); margin-top: 6px; }
+
+/* Diff chips */
+.q-diff { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--q-s2); }
+.q-diff__item { background: var(--q-mist); border-radius: var(--q-r-md); padding: var(--q-s3); }
+.q-diff__label { font-size: var(--q-fs-overline); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--q-steel); }
+.q-diff__value { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.q-diff__delta { display: block; font-size: 0.72rem; font-weight: 700; margin-top: 2px; }
+.q-diff__delta--up { color: var(--q-electric); }
+.q-diff__delta--down { color: var(--q-violet); }
+.q-diff__delta--same { color: var(--q-steel); }
+.q-cols { font-size: var(--q-fs-small); color: var(--q-steel); margin-top: var(--q-s3); line-height: 1.9; }
+
+/* History timeline */
+.q-timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+.q-timeline li { position: relative; padding: 0 0 var(--q-s4) 44px; }
+.q-timeline li::before {   /* rail */
+  content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px; background: var(--q-steel-20);
+}
+.q-timeline li:last-child::before { display: none; }
+.q-timeline__dot {
+  position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: var(--q-r-pill);
+  background: var(--q-violet); color: var(--q-mist); font-size: 0.72rem; font-weight: 700;
+  display: grid; place-items: center;
+}
+.q-timeline li.is-latest .q-timeline__dot { background: var(--q-lime); color: var(--q-carbon); box-shadow: 0 0 0 1px var(--q-carbon); }
+.q-timeline__title { font-weight: 700; display: flex; gap: var(--q-s2); align-items: center; flex-wrap: wrap; }
+.q-timeline__meta { font-size: var(--q-fs-small); color: var(--q-steel); margin-top: 2px; }
+
+/* HTML table (model comparison) */
+.q-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.9rem;
+  background: var(--q-surface); border: 1px solid var(--q-border); border-radius: var(--q-r-lg); overflow: hidden; }
+.q-table th { text-align: left; font-size: var(--q-fs-overline); font-weight: 700; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--q-steel); background: var(--q-mist); padding: 12px 16px; }
+.q-table td { padding: 12px 16px; border-top: 1px solid var(--q-steel-10); font-variant-numeric: tabular-nums; }
+.q-table td.num, .q-table th.num { text-align: right; }
+.q-table tr.is-best td { background: var(--q-lime-30); font-weight: 700; }
+.q-table tr.is-best td:first-child { box-shadow: inset 4px 0 0 var(--q-lime); }
+
+/* Prediction result */
+.q-result { background: var(--q-carbon); color: var(--q-mist); border-radius: var(--q-r-lg); padding: var(--q-s5) var(--q-s5); }
+.q-result .q-overline { color: var(--q-mist-70); }
+.q-result__label { font-size: 2.5rem; font-weight: 800; letter-spacing: -0.03em; margin: var(--q-s2) 0 var(--q-s2); line-height: 1.05; }
+.q-result__meta { font-size: var(--q-fs-small); color: var(--q-mist-70); }
+
+/* Format badges row in the import zone */
+.q-drop-hint { display: flex; align-items: center; gap: var(--q-s3); flex-wrap: wrap; margin: var(--q-s3) 0 var(--q-s2); font-size: var(--q-fs-small); color: var(--q-steel); }
+
+/* Sidebar footer */
+.q-foot { font-size: 0.72rem; color: var(--q-mist-70); margin-top: var(--q-s5); padding: 0 0.75rem; }
+
+/* Responsive tweaks */
+@media (max-width: 900px) {
+  :root { --q-fs-display: 2.1rem; --q-fs-metric: 1.6rem; }
+  .q-diff { grid-template-columns: 1fr; }
+}
+
+/* Respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
