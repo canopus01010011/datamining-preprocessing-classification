@@ -1,100 +1,60 @@
-# Quarry · Data mining studio
+# data-mining-preprocessing-classification
 
-A Streamlit app for a university data mining project: **import** a dataset,
-**explore** it, **preprocess** it, **train** four classifiers (KNN, Naive Bayes,
-C4.5, CART), **evaluate** them and **predict** new instances.
+An interactive machine learning application for dataset exploration, data preprocessing, classification, and model evaluation, featuring KNN, Naive Bayes, C4.5, and CART algorithms.
 
-## Who edits what
+1 Import
+• Types: .csv (let the user pick the separator), .xlsx/.xls (single sheet), .arff
+• ARFF: data, meta = arff.loadarff(file) then pd.DataFrame(data). Pitfall: strings come
+back as bytes (b'sunny'), so decode them: df[col] = df[col].str.decode('utf-8')
+• Handle errors (wrong format, empty file) with st.error
+• Add a "Reset to original data" button
 
-| Path | Owner | Status | Contents |
-|---|---|---|---|
-| `app.py`, `state.py`, `.streamlit/`, `assets/` | Interface owner | done | entry point, session state, theme, CSS |
-| `ui/` (`components.py`, `safe.py`, `demo_data.py`) | Interface owner | done | components, chart themes, safe calls to `modules/`, design-preview data |
-| `views/` | Interface owner | done | the 6 pages |
-| `modules/data_loader.py` | Visualization teammate | **real** | `load_data`, `DataLoadingError`, `SUPPORTED_FORMATS`, `MAX_FILE_SIZE` |
-| `modules/explore.py` | Visualization teammate | **real** | `render_explore`, `type_correction_panel`, `apply_type_changes` |
-| `modules/preprocessing.py` | Preprocessing teammate | stub | techniques + `PREPROCESSING_OPS` registry |
-| `modules/algos/knn.py` | KNN (interface owner) | **real** | KNN with scikit-learn: train, predict, accuracy vs k |
-| `modules/algos/naive_bayes.py` | Naive Bayes teammate | stub | Gaussian **and** Multinomial |
-| `modules/algos/c45.py`, `modules/algos/cart.py` | C4.5 + CART teammate | stub | the two decision trees |
-| `modules/classifiers.py` | C4.5 + CART teammate (single editor) | KNN wired | `MODELS` registry, `train_model`, `predict_one` |
-| `modules/evaluation.py`, `modules/prediction.py` | Evaluation / prediction teammate | stub | metrics, prediction form, prediction with probabilities |
-| `data/` | Team | | sample datasets (listed on the Import page) |
-| `README.md`, `INTEGRATION_GUIDE.md`, `DESIGN_NOTES.md`, `requirements.txt` | Interface owner | done | docs |
+2 Visualization
+• Dataset table, shape (rows x columns), data types
+• df.describe(), missing values per column, number of duplicates
+• Class distribution of the target (bar chart)
+• Histograms and boxplots (numeric), bar charts (categorical), correlation heatmap
+• Selection of numeric vs categorical columns
 
-**Rule:** never rename a function in `modules/` or change its signature or
-return format without telling the interface owner. The full contract is in
-[`INTEGRATION_GUIDE.md`](INTEGRATION_GUIDE.md).
+3 Preprocessing 
+Each step and method gets its own button and an options panel, and the DataFrame is shown again after each application.
+Missing values
+Duplicates
+Outliers
+Normalization
+Discretization
+Encoding
+Column handling
+Feature selection
 
-## Status
+4 Classification
+Common to all: choose the target, choose the features, and choose a split mode (train/test with a % slider
+and random_state, or cross-validation). 
+The app must refuse to train if NaN or text values remain (show a
+clear message to preprocess first, or auto-encode).
+• KNN: parameters k and distance metric (euclidean/manhattan). Needs numeric and normalized data.
+• Naive Bayes: GaussianNB (numeric) or CategoricalNB (encoded categorical). Explain the choice.
+• CART: DecisionTreeClassifier(criterion="gini"), with parameters max_depth and min_samples_split.
+• C4.5: scikit-learn has no real C4.5. Option 1: criterion="entropy" (information gain) and state clearly in
+the report that it approximates C4.5. Option 2 (better for the oral): implement the gain ratio criterion
+yourself (a small recursive tree class) or use the chefboost library. Teachers like this; it is optional but
+valuable.
+• Show the tree visualization (plot_tree or export_text).
 
-* **Interface: complete.** Every page, widget, empty state, error state and
-  prerequisite guard is implemented.
-* **Import and Exploration use the real modules** (`data_loader.py`,
-  `explore.py`) in every mode.
-* **KNN is implemented** (`modules/algos/knn.py`, scikit-learn) and
-  registered, so it can be trained, tuned with the "Choose k" chart and used
-  on the Prediction page, in both modes. See "KNN: how it works" in
-  `DESIGN_NOTES.md`.
-* **The other modules are stubs on purpose.** Their functions raise
-  `NotImplementedError` and the preprocessing registry is empty. The app still starts
-  and never crashes: each missing piece shows a styled **"Not implemented
-  yet · Waiting for modules/<file>.py"** card where its result will appear.
+5 Evaluation
+• Accuracy, Precision, Recall, F1-score (macro/weighted), classification report
+• Confusion matrix (heatmap)
+• Optional but nice: ROC/AUC, cross-validation scores, training time
+• Comparison table of all 4 models side by side, plus a bar chart
+• Use whatever metrics were taught in your course
 
-## Run it
+6 Prediction
+• Auto-generate a form from the training columns: number inputs for numeric features, selectboxes (with
+the original categories) for categorical ones.
+• Apply the same preprocessing/encoders/scaler used in training, then call model.predict and show the
+class (plus predict_proba).
+• Let the user choose which trained model to use.
+• Biggest pitfall: if you scale/encode the training data, the new input must go through the same fitted
+objects. Store them in session_state["encoders"], or use a scikit-learn Pipeline.
 
-```bash
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-streamlit run app.py
-```
 
-Open the URL Streamlit prints (usually http://localhost:8501).
-
-### Two switches
-
-| Switch | File | Default | Effect when `True` |
-|---|---|---|---|
-| `DEMO_MODE` | `ui/demo_data.py` | `False` | The pages that depend on stubs (Preprocessing registry, Modeling, Evaluation, Prediction) use fake data with the real formats, so the whole design can be reviewed. Import, Exploration and KNN still use the real modules. A Lime **DEMO MODE** badge shows in the sidebar. |
-| `UNLOCK_ALL_STEPS` | `state.py` | `False` | Every step can be opened from the sidebar at any time. A page whose prerequisite is missing explains what is missing and links to the right step. With `False`, steps stay LOCKED until their input exists. |
-
-Set both back to `False` before handing in the project.
-
-## Project structure
-
-```
-app.py                     entry point: page config, CSS, sidebar stepper, routing
-state.py                   every st.session_state key, its default and helpers
-requirements.txt  README.md  INTEGRATION_GUIDE.md  DESIGN_NOTES.md
-LICENSE  .gitignore
-.streamlit/config.toml     theme (palette, Inter font, dark sidebar, 50 MB upload)
-assets/styles.css          design tokens + component styles (incl. explore.py widgets)
-data/                      sample datasets
-ui/
-  components.py            components, icons, Plotly + matplotlib themes, APP_NAME
-  safe.py                  the only door to the stub modules (NotImplementedError -> "Waiting for" card)
-  demo_data.py             DEMO_MODE switch + fake data for the design preview
-views/                     one module per step, each exposes render()
-  import_data.py  exploration.py  preprocessing.py
-  modeling.py     evaluation.py   prediction.py
-modules/                   LOGIC (teammates)
-  data_loader.py           real
-  explore.py               real
-  preprocessing.py         stub
-  classifiers.py           MODELS registry + train_model / predict_one (KNN wired, others TODO)
-  evaluation.py            stub
-  prediction.py            stub
-  algos/
-    knn.py                 real (scikit-learn)
-    naive_bayes.py  c45.py  cart.py   stubs, one file per algorithm
-```
-
-`modules/` never imports `ui/` or `views/`. `views/` is deliberately not
-called `pages/`: Streamlit would build its own navigation from a `pages/`
-folder, which would clash with the custom stepper.
-
-## Renaming the app
-
-Change `APP_NAME` (and optionally `APP_TAGLINE`) at the top of
-`ui/components.py`. The logo is `logo_svg()` in the same file.
