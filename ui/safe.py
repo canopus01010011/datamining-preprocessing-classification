@@ -1,32 +1,3 @@
-"""
-ui/safe.py - the door between the interface and the teammates' modules/.
-
-Two kinds of teammate code:
-
-1. REAL, finished modules (modules/data_loader.py, modules/explore.py).
-   Views call them directly; `real_module()` only imports them lazily so a
-   missing dependency becomes a styled banner instead of a crash at start-up.
-
-2. STUB modules still being written (preprocessing, classifiers, evaluation,
-   prediction). Views reach them ONLY through this file:
-
-       ok, result = safe.core("train_model", model_id, df, target, params, 0.2)
-       ops        = safe.registry("PREPROCESSING_OPS")
-       ok, result = safe.safe_call(op["apply"], df, **params)
-
-   * DEMO_MODE (ui/demo_data.py): the same names are served by
-     ui/demo_data.py instead, so every page can be previewed fully populated.
-   * NotImplementedError -> "Not implemented yet. Waiting for modules/<file>.py" card
-   * ValueError          -> styled error banner with the teammate's message
-   * anything else       -> generic error banner + collapsed technical detail
-   * a module that fails to import -> banner naming the file; the app keeps running
-
-3. REAL algorithms registered in modules/classifiers.py MODELS (today: KNN).
-   They are used in BOTH modes, like data_loader / explore: in DEMO_MODE the
-   registry shows the real entry instead of the demo one, and train_model /
-   predict_one for that model id go to modules/classifiers.py.
-"""
-
 from __future__ import annotations
 
 import importlib
@@ -40,14 +11,14 @@ from ui import demo_data
 
 _ROOT = Path(__file__).resolve().parent.parent
 
-# Stub functions used by the interface -> module that must provide them.
 STUB_FUNCTIONS: dict[str, str] = {
     "train_model": "modules.classifiers",
     "predict_one": "modules.classifiers",
     "compute_metrics": "modules.evaluation",
     "input_schema": "modules.prediction",
     "predict_instance": "modules.prediction",
-    "accuracy_vs_k": "modules.algos.knn",   # real (KNN), no demo twin needed
+    "split_data": "modules.classifiers",   
+    "accuracy_vs_k": "modules.algos.knn",   
 }
 STUB_REGISTRIES: dict[str, str] = {
     "PREPROCESSING_OPS": "modules.preprocessing",

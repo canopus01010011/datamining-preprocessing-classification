@@ -1,5 +1,3 @@
-
-
 from __future__ import annotations
 
 import pandas as pd
@@ -9,7 +7,17 @@ import state
 from ui import components as ui
 from ui import safe
 
-_HIGHLIGHT = "background-color: rgba(198, 240, 74, 0.35); color: #101114;"  
+_HIGHLIGHT = "background-color: rgba(198, 240, 74, 0.35); color: #101114;"
+
+TYPE_CORRECTION = dict(
+    id="type_correction",
+    label="Type correction",
+    description="Detect incorrect column types or choose the desired type manually.",
+    category="Data types",
+    icon=":material/data_object:",
+    params=[],
+    apply=None,
+)
 
 
 def render() -> None:
@@ -19,30 +27,19 @@ def render() -> None:
         return
 
     df = state.working_df()
-    ops = safe.registry("PREPROCESSING_OPS") 
-    if ops:
-        ops = [dict(
-            id="type_correction",
-            label="Type correction",
-            description="Detect incorrect column types or choose the desired type manually.",
-            category="Data types",
-            icon=":material/data_object:",
-            params=[],
-            apply=None,
-        )] + ops
-        left, right = st.columns([5, 7], gap="large")
-        with left:
-            op = technique_picker(ops)
-            st.write("")
-            params = parameters_card(op, df)
-        with right:
-            preview_card(op, df, params)
+    ops = [TYPE_CORRECTION] + safe.registry("PREPROCESSING_OPS")
+    left, right = st.columns([5, 7], gap="large")
+    with left:
+        op = technique_picker(ops)
+        st.write("")
+        params = parameters_card(op, df)
+    with right:
+        preview_card(op, df, params)
 
     history_section()
 
 
 def type_parameters_card(df: pd.DataFrame) -> None:
-
     explore = safe.real_module("modules.explore")
     if explore is None:
         ui.banner("error", "Type correction unavailable",
@@ -55,7 +52,7 @@ def type_parameters_card(df: pd.DataFrame) -> None:
         st.write("")
         try:
             changes = explore.type_correction_panel(df, key="prep_types")
-        except Exception as exc:  
+        except Exception as exc:
             ui.banner("error", "Type correction unavailable",
                       "modules/explore.py raised an error for this dataset.")
             with st.expander("Technical details"):
@@ -78,7 +75,6 @@ def type_parameters_card(df: pd.DataFrame) -> None:
 
 
 def type_preview_card(df: pd.DataFrame) -> None:
-
     with ui.card("preview"):
         ui.card_title("Current column types",
                       "This is the current dataset state. Choose conversions in the left panel.",
@@ -91,7 +87,6 @@ def type_preview_card(df: pd.DataFrame) -> None:
 
 
 def advisor(op: dict, df: pd.DataFrame) -> None:
-    
     fn = op.get("advisor")
     if fn is None:
         return
@@ -113,18 +108,16 @@ def advisor(op: dict, df: pd.DataFrame) -> None:
 
 
 def select_values(widget_key: str, values: list) -> None:
-    
     st.session_state[widget_key] = values
 
 
 def warnings(op: dict, df: pd.DataFrame, params: dict) -> None:
-
     fn = op.get("warn")
     if fn is None:
         return
     try:
         messages = fn(df, **params)
-    except Exception:  
+    except Exception:
         return
     for message in messages or []:
         ui.banner("warning", message)
@@ -216,14 +209,13 @@ def preview_card(op: dict, df: pd.DataFrame, params: dict) -> None:
 
 
 def rows_to_show(before: pd.DataFrame, after: pd.DataFrame, n: int = 10) -> list:
-    
     common_cols = [c for c in after.columns if c in before.columns]
     same_index = after.index.equals(before.index)
     if not same_index or not common_cols:
         return list(after.index[:n])
     b, a = before[common_cols], after[common_cols]
     changed = ~((a == b) | (a.isna() & b.isna())).all(axis=1)
-    if len(after.columns) != len(common_cols):         
+    if len(after.columns) != len(common_cols):
         return list(after.index[:n])
     first = list(after.index[changed])[:n]
     rest = [i for i in after.index if i not in set(first)][: n - len(first)]
@@ -231,7 +223,6 @@ def rows_to_show(before: pd.DataFrame, after: pd.DataFrame, n: int = 10) -> list
 
 
 def highlight(before: pd.DataFrame, after: pd.DataFrame, rows: list):
-    
     view = after.loc[rows]
 
     def mark(frame: pd.DataFrame) -> pd.DataFrame:

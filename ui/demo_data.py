@@ -1,25 +1,3 @@
-"""
-ui/demo_data.py - DESIGN PREVIEW DATA. Owned by the interface owner.
-
-Set DEMO_MODE = True to preview every page fully populated (for screenshots
-and the report). The pages that depend on modules still being written
-(Preprocessing techniques, Modeling, Evaluation, Prediction) then read the
-fake versions below instead of modules/. Every name mirrors a stub function
-or registry with the same signature and return format. Nothing here is real.
-
-Import and Exploration ALWAYS use the teammates' real code
-(modules/data_loader.py, modules/explore.py), in both modes. So does every
-algorithm registered in modules/classifiers.py (today KNN): ui/safe.py puts
-the real entry in place of its demo twin below. In DEMO_MODE
-the Import page also offers "Use demo dataset" (demo_dataset() below) when
-data/ contains no sample file.
-
-DEMO_MODE = False (default): the views call modules/ for real, and show
-"Waiting for modules/..." cards for whatever is not implemented yet.
-
-modules/ never imports this file. Logic teammates should not edit it.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -200,9 +178,7 @@ MODELS: list[dict[str, Any]] = [
      "params": [{"name": "k", "label": "Neighbors (k)", "widget": "slider",
                  "min": 1, "max": 25, "step": 1, "default": 5},
                 {"name": "metric", "label": "Distance metric", "widget": "selectbox",
-                 "options": ["euclidean", "manhattan", "minkowski"], "default": "euclidean"},
-                {"name": "weights", "label": "Vote weighting", "widget": "radio",
-                 "options": ["uniform", "distance"], "default": "uniform"}]},
+                 "options": ["euclidean", "manhattan", "minkowski"], "default": "euclidean"}]},
     {"id": "naive_bayes", "label": "Naive Bayes", "short": "Naive Bayes", "family": "Probabilistic",
      "description": "Applies Bayes' theorem assuming attributes are independent given the class.",
      "icon": ":material/percent:", "is_tree": False,

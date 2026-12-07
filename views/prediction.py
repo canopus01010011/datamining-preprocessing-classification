@@ -1,18 +1,3 @@
-"""Step 6 - Prediction: classify one new instance with a trained model.
-
-The input form is generated from the feature columns the chosen model was
-trained on: number inputs for numeric features, selectboxes for categorical.
-Calls (through ui.safe, modules/prediction.py): input_schema() describes
-the form (one field per training feature), predict_instance() returns the
-predicted class with probabilities.
-
-While modules/prediction.py is still a stub, a model that is really
-implemented (KNN) still works: the form falls back to
-ui.default_input_schema() and the prediction to
-modules.classifiers.predict_one() (label + probabilities; confidence is the
-probability of the predicted label).
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -47,8 +32,8 @@ def render() -> None:
         st.write("")
         # Display labels are the options themselves (mapped back to ids), so the
         # widget value stays a plain string.
-        labels = {name(m) + (f"  \u00b7  F1 {s.metrics[m]['f1']:.2f}" if m in s.metrics else "")
-                  + ("  \u2605 best" if m == best and m in s.metrics else ""): m for m in trained}
+        labels = {name(m) + (f"  ·  F1 {s.metrics[m]['f1']:.2f}" if m in s.metrics else "")
+                  + ("  ★ best" if m == best and m in s.metrics else ""): m for m in trained}
         by_id = {m: lab for lab, m in labels.items()}
         default = ui.remembered("pred-model", best)
         choice = st.selectbox("Model", list(labels), key="pred-model",

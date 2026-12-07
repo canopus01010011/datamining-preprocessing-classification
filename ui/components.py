@@ -1,19 +1,3 @@
-"""
-ui/components.py - reusable UI building blocks and the Plotly theme.
-
-Views compose pages ONLY from these helpers plus plain Streamlit widgets,
-which keeps the look consistent and the views short.
-
-Markup notes
-------------
-* HTML is injected with st.markdown(..., unsafe_allow_html=True). `_html()`
-  collapses it to one line first: Markdown would otherwise turn indented
-  lines into code blocks.
-* Every dynamic string goes through `esc()` (html.escape) before it is put
-  into markup, because dataset values and file names are user input.
-* Containers that must look like cards use st.container(key="card-...");
-  Streamlit adds the CSS class "st-key-card-..." which styles.css targets.
-"""
 
 from __future__ import annotations
 
