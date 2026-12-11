@@ -165,7 +165,10 @@ def _model_card(spec: dict, ready: bool, df: pd.DataFrame, target: str | None) -
             _knn_warning()
         with st.expander("Hyperparameters", icon=":material/tune:"):
             if spec.get("params"):
-                params = ui.render_params(spec["params"], key_prefix=f"hp-{spec['id']}")
+                param_specs = spec["params"]
+                if spec["id"] == "c45":
+                    param_specs = _c45_param_specs(spec, df, target)
+                params = ui.render_params(param_specs, key_prefix=f"hp-{spec['id']}", df=df)
             else:
                 params = {}
                 st.caption("No hyperparameter declared yet (PARAMS is empty in the algorithm file).")
@@ -179,6 +182,89 @@ def _model_card(spec: dict, ready: bool, df: pd.DataFrame, target: str | None) -
                             type="secondary" if result else "primary", width="stretch",
                             disabled=not ready, key=f"train-{spec['id']}")
     return clicked, params
+
+
+def _c45_param_specs(spec: dict, df: pd.DataFrame, target: str | None) -> list[dict]:
+    """Return C4.5 widgets with max_depth bounded by this dataset's full tree.
+
+    max_tree_depth() reuses the same train/test split and post-preprocessing
+    recipe as training.  The cached result is invalidated automatically when
+    the dataset, target, split, preprocessing recipe or min_samples_split changes.
+    """
+    params = [dict(item) for item in spec.get("params", [])]
+    if target is None:
+        return params
+
+    session = st.session_state
+    split_key = "hp-c45-min_samples_split"
+    min_samples_split = int(session.get(split_key, 2))
+    try:
+        data_hash = int(pd.util.hash_pandas_object(df, index=True).sum())
+    except (TypeError, ValueError):
+        # Fallback for unusual object-valued columns. The dataset shape/types
+        # still provide a useful cache discriminator for this UI preview.
+        data_hash = hash((tuple(df.shape), tuple(map(str, df.dtypes))))
+
+    signature = (
+        data_hash,
+        tuple(map(str, df.columns)),
+        target,
+        float(session.test_size),
+        repr(session.prep_recipe_post),
+        min_samples_split,
+    )
+    cached = session.get("c45_depth_cache")
+    if not cached or cached.get("signature") != signature:
+        ok, measured_depth = safe.core(
+            "max_tree_depth",
+            df,
+            target,
+            list(session.prep_recipe_post),
+            float(session.test_size),
+            min_samples_split,
+            error_title="C4.5 maximum depth could not be calculated",
+            quiet_pending=True,
+        )
+        session.c45_depth_cache = {
+            "signature": signature,
+            "available": bool(ok),
+            "depth": int(measured_depth) if ok else None,
+        }
+        cached = session.c45_depth_cache
+
+    if cached.get("available"):
+        measured_depth = int(cached["depth"])
+        # sklearn reports depth 0 when no useful split exists. Its max_depth
+        # parameter must nevertheless be >= 1, so the widget uses 1 and the
+        # caption explains that the fitted tree will remain a root leaf.
+        depth_limit = max(1, measured_depth)
+        if measured_depth == 0:
+            st.caption("The fully grown tree has depth 0: no useful split is possible with the current features.")
+        else:
+            st.caption(
+                f"The fully grown tree reaches depth {measured_depth} on the current training split. "
+                f"Choose a maximum depth between 1 and {measured_depth}."
+            )
+    else:
+        estimated_train_rows = max(2, int(len(df) * (1.0 - float(session.test_size))))
+        depth_limit = max(1, min(20, estimated_train_rows - 1))
+        st.caption(
+            "The exact depth preview is unavailable. A fallback range is shown; "
+            "check that features are numeric and missing values have been handled."
+        )
+
+    depth_key = "hp-c45-max_depth"
+    if depth_key in session:
+        session[depth_key] = min(max(int(session[depth_key]), 1), depth_limit)
+    remembered_key = f"_keep:{depth_key}"
+    if remembered_key in session:
+        session[remembered_key] = min(max(int(session[remembered_key]), 1), depth_limit)
+
+    for item in params:
+        if item.get("name") == "max_depth":
+            item["max"] = depth_limit
+            item["default"] = min(int(item.get("default", 5)), depth_limit)
+    return params
 
 
 def _trained_summary(spec: dict, result: dict, metrics: dict | None) -> None:

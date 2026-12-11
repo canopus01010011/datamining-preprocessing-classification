@@ -48,6 +48,7 @@ DEFAULTS: dict[str, Any] = {
     "prep_recipe_pre": [],
     "prep_recipe_post": [],
     "pipeline": None,
+    "c45_depth_cache": None,
     "target": None,
     "test_size": 0.2,
     "trained_models": {},

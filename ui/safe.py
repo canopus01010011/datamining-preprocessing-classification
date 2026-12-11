@@ -19,6 +19,7 @@ STUB_FUNCTIONS: dict[str, str] = {
     "predict_instance": "modules.prediction",
     "split_data": "modules.classifiers",   
     "accuracy_vs_k": "modules.algos.knn",   
+    "max_tree_depth": "modules.classifiers",
 }
 STUB_REGISTRIES: dict[str, str] = {
     "PREPROCESSING_OPS": "modules.preprocessing",
