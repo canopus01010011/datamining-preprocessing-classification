@@ -5,14 +5,15 @@ Owner: C4.5 + CART teammate (single editor of this file). The KNN owner and
 the Naive Bayes teammate only edit their own file in modules/algos/ and ask
 this owner to register their algorithm.
 Status: KNN is registered and dispatched (implemented by the KNN owner).
-The other algorithms are still TODO.
+CART is registered and dispatched (own implementation, modules/algos/cart.py).
+Naive Bayes and C4.5 are registered by their owners once implemented.
 Called by: views/modeling.py (train_model) and modules/prediction.py (predict_one).
 
 One file per algorithm, so teammates never edit the same file:
     modules/algos/knn.py          KNN owner (implemented)
     modules/algos/naive_bayes.py  Naive Bayes teammate (Gaussian + Multinomial)
     modules/algos/c45.py          C4.5 + CART teammate
-    modules/algos/cart.py         C4.5 + CART teammate
+    modules/algos/cart.py         CART (taken by the evaluation / prediction teammate)
 
 Never rename these functions or change their signatures without telling
 the interface owner.
@@ -42,14 +43,49 @@ from typing import Any
 import pandas as pd
 
 from modules import pipeline
-from modules.algos import knn
+from modules.algos import cart, knn
 
 MODELS: list[dict[str, Any]] = [
     {"id": "knn", "label": "K-Nearest Neighbors", "short": "KNN",
      "family": "Instance-based",
      "description": "Predicts the majority class among the k closest training instances.",
      "icon": ":material/hub:", "is_tree": False, "params": knn.PARAMS, "module": knn},
+    {"id": "cart", "label": "CART Decision Tree", "short": "CART",
+     "family": "Decision tree",
+     "description": "Binary tree built top-down, each split chosen to minimise the Gini impurity.",
+     "icon": ":material/account_tree:", "is_tree": True, "params": cart.PARAMS, "module": cart},
 ]
+
+
+def _train_tree_like(module: Any, X_train: pd.DataFrame, X_test: pd.DataFrame,
+                     y_train: pd.Series, y_test: pd.Series,
+                     params: dict[str, Any]) -> dict[str, Any]:
+    """Adapter for algorithm files that follow the standard contract
+    train(X, y, params) -> model / predict(model, X) / predict_proba(model, X).
+
+    Returns the same dict shape as knn.train(), so train_model() handles every
+    algorithm the same way afterwards.
+    """
+    y_train = y_train.astype(str).reset_index(drop=True)
+    y_test = y_test.astype(str).reset_index(drop=True)
+    X_train = X_train.reset_index(drop=True)
+    X_test = X_test.reindex(columns=X_train.columns).reset_index(drop=True)
+
+    model = module.train(X_train, y_train, params)
+    y_pred = module.predict(model, X_test)
+    proba = module.predict_proba(model, X_test)
+    classes = [str(c) for c in proba.columns]
+    return {
+        "model": model,
+        "features": [str(c) for c in X_train.columns],
+        "classes": classes,
+        "y_test": [str(v) for v in y_test],
+        "y_pred": [str(v) for v in y_pred],
+        "y_proba": [[float(p) for p in row] for row in proba.to_numpy()],
+        "params": dict(getattr(model, "params", None) or params),
+        "n_train": int(len(X_train)),
+        "n_test": int(len(X_test)),
+    }
 
 
 def train_model(model_id: str, split_input: pd.DataFrame, target: str,
@@ -68,8 +104,12 @@ def train_model(model_id: str, split_input: pd.DataFrame, target: str,
     y_test = fitted_pipeline["y_test"]
     classes = fitted_pipeline["classes"]
 
+    tree_dot = None
     if model_id == "knn":
         out = knn.train(X_train, X_test, y_train, y_test, params, classes)
+    elif model_id == "cart":
+        out = _train_tree_like(cart, X_train, X_test, y_train, y_test, params)
+        tree_dot = cart.export_tree(out["model"], out["features"], out["classes"])
     else:
         raise NotImplementedError(
             f"TODO (teammate): dispatch training to modules/algos/{model_id}.py")
@@ -96,7 +136,7 @@ def train_model(model_id: str, split_input: pd.DataFrame, target: str,
         "n_test": out["n_test"],
         "params": out["params"],
         "train_time_s": round(time.perf_counter() - started, 2),
-        "tree_dot": None,
+        "tree_dot": tree_dot,
         "trained_at": datetime.now().strftime("%H:%M:%S"),
         "warnings": list(fitted_pipeline.get("warnings") or []),
     }
@@ -116,5 +156,12 @@ def predict_one(model: Any, input_row: dict[str, Any]) -> dict[str, Any]:
 
     if model_id == "knn":
         return knn.predict(fitted, transformed)
+    if model_id == "cart":
+        X = pd.DataFrame([transformed], columns=fitted["features"])
+        proba = cart.predict_proba(fitted["model"], X).iloc[0]
+        probabilities = {str(c): float(p) for c, p in proba.items()}
+        probabilities = dict(sorted(probabilities.items(), key=lambda kv: kv[1], reverse=True))
+        return {"label": cart.predict(fitted["model"], X)[0], "probabilities": probabilities,
+                "path": cart.decision_path(fitted["model"], transformed)}
     raise NotImplementedError(
         f"TODO (teammate): dispatch the prediction to modules/algos/{model_id}.py")

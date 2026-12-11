@@ -3,7 +3,9 @@
 Reads the modules.evaluation.compute_metrics() results stored at training
 time (or the demo ones). The ranking for the comparison chart, table and
 BEST badge is done here (macro F1, then accuracy): it is a display order,
-not a computation.
+not a computation. The "Run history" section at the bottom lists every
+training run of the session (modules/history.py), so experiments survive a
+retrain.
 """
 
 from __future__ import annotations
@@ -35,6 +37,10 @@ def render() -> None:
              for mid in trained}
     table = _ranking(trained, names)
     best_id = table.iloc[0]["model_id"]
+    hist = safe.real_module("modules.history")
+    if hist is not None:
+        hist.sync_runs({mid: specs.get(mid, {}).get("short", s.trained_models[mid].get("label", mid))
+                        for mid in s.trained_models})
 
     # Model selector -------------------------------------------------------
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
@@ -122,6 +128,54 @@ def render() -> None:
     with br:
         ui.html_table(table.drop(columns=["model_id"]), highlight_index=0)
         st.caption("Sorted by F1-score, then accuracy. The best row carries a BEST badge.")
+
+    if hist is not None:
+        _run_history(hist)
+
+
+def _run_history(hist) -> None:
+    """Every training run of the session, with the evolution of the F1-score."""
+    ui.section_title("Run history", "Every model trained in this session, oldest first. "
+                     "Retraining adds a new row instead of overwriting the old result.",
+                     overline="Historique")
+    runs = hist.runs_frame()
+    if runs.empty:
+        ui.empty_state("No run recorded yet", "Train a model to start the history.", "history")
+        return
+
+    left, right = st.columns([3, 2], gap="large")
+    with left, ui.card("run-evolution"):
+        ui.card_title("F1-score across runs", "One line per algorithm: did the last change help?",
+                      "chart")
+        fig = go.Figure()
+        for (model, group), color in zip(runs.groupby("Model", sort=False), ui.CHART_SEQUENCE * 4):
+            fig.add_scatter(x=group["Run"], y=group["F1-score"], mode="lines+markers", name=model,
+                            line=dict(color=color, width=2.5), marker=dict(size=8, color=color),
+                            customdata=group[["Parameters", "Accuracy"]].to_numpy(),
+                            hovertemplate=(f"{model} · run %{{x}}<br>F1 %{{y:.3f}} · accuracy "
+                                           "%{customdata[1]:.3f}<br>%{customdata[0]}<extra></extra>"))
+        fig.update_layout(xaxis=dict(title="Run", dtick=1), yaxis=dict(title="Macro F1-score",
+                          tickformat=".0%"), legend=dict(orientation="h", y=-0.25))
+        ui.plot(fig, key="eval-run-evolution", height=320)
+    with right, ui.card("run-best"):
+        ui.card_title("Best run of each model", "Highest macro F1-score, then accuracy.", "spark")
+        best = hist.best_run_per_model(runs)[["Model", "Run", "Parameters", "F1-score", "Accuracy"]]
+        ui.styled_dataframe(best, key="eval-run-best", column_config={
+            "F1-score": st.column_config.NumberColumn(format="%.3f"),
+            "Accuracy": st.column_config.NumberColumn(format="%.3f")})
+
+    st.write("")
+    ui.styled_dataframe(runs, key="eval-run-table", column_config={
+        c: st.column_config.NumberColumn(c, format="%.3f")
+        for c in ["Accuracy", "Precision", "Recall", "F1-score", "Weighted F1"]})
+    c1, c2, c3 = st.columns([1, 1, 2], vertical_alignment="center")
+    c1.download_button("Download CSV", runs.to_csv(index=False).encode("utf-8"),
+                       file_name="training_runs.csv", mime="text/csv", icon=":material/download:",
+                       width="stretch", key="eval-run-download")
+    c2.button("Clear history", icon=":material/delete:", width="stretch", key="eval-run-clear",
+              on_click=hist.clear_runs, help="Empties the table of this session. "
+              "The file history/training_runs.csv is kept.")
+    c3.caption(f"{len(runs)} run(s). Also appended to history/training_runs.csv in the project folder.")
 
 
 def _ranking(trained: list[str], names: dict[str, str]) -> pd.DataFrame:

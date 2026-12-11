@@ -58,3 +58,21 @@ class (plus predict_proba).
 objects. Store them in session_state["encoders"], or use a scikit-learn Pipeline.
 
 
+
+
+# Evaluation, prediction, CART and history (Amira Senouci)
+
+| File | What it does |
+|---|---|
+| `modules/evaluation.py` | `compute_metrics()`: builds the confusion matrix by counting, then derives TP/FP/FN, per-class precision / recall / F1 / support, accuracy and the macro averages. `weighted_scores()` adds the support-weighted averages. |
+| `modules/prediction.py` | `input_schema()` builds the form from the ORIGINAL columns (number input or selectbox). `predict_instance()` sends the raw values through the preprocessing pipeline fitted on the training split, then returns the class, the probabilities (sum = 1, sorted) and the confidence. `out_of_range()` warns when a value is outside the training range (extrapolation). |
+| `modules/algos/cart.py` | Own CART implementation: binary splits, Gini (or entropy), thresholds = midpoints between sorted distinct values, pre-pruning with max_depth / min_samples_split / min_samples_leaf, leaf probabilities, Graphviz export, decision path of one instance. |
+| `modules/classifiers.py` | CART registered in `MODELS` and dispatched in `train_model()` / `predict_one()` (KNN, Naive Bayes and C4.5 untouched). |
+| `modules/history.py` | Run history ("historique"): every training run (settings + scores) and every prediction, in the session and appended to `history/training_runs.csv` and `history/predictions.csv`. Shown at the bottom of the Evaluation and Prediction pages, with CSV download. |
+
+Tests (no pytest needed, run from the project root):
+
+```
+python tests/test_cart.py                  # CART vs sklearn.tree.DecisionTreeClassifier
+python tests/test_evaluation_prediction.py # metrics vs sklearn.metrics, prediction, history
+```
