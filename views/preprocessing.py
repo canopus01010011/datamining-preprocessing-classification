@@ -6,18 +6,9 @@ import streamlit as st
 import state
 from ui import components as ui
 from ui import safe
+from modules import preprocessing as prep
 
 _HIGHLIGHT = "background-color: rgba(198, 240, 74, 0.35); color: #101114;"
-
-TYPE_CORRECTION = dict(
-    id="type_correction",
-    label="Type correction",
-    description="Detect incorrect column types or choose the desired type manually.",
-    category="Data types",
-    icon=":material/data_object:",
-    params=[],
-    apply=None,
-)
 
 
 def render() -> None:
@@ -27,14 +18,32 @@ def render() -> None:
         return
 
     df = state.working_df()
-    ops = [TYPE_CORRECTION] + safe.registry("PREPROCESSING_OPS")
-    left, right = st.columns([5, 7], gap="large")
-    with left:
-        op = technique_picker(ops)
-        st.write("")
-        params = parameters_card(op, df)
-    with right:
-        preview_card(op, df, params)
+    ops = safe.registry("PREPROCESSING_OPS")
+    if ops:
+        ops = [dict(
+            id="type_correction",
+            label="Type correction",
+            description="Detect incorrect column types or choose the desired type manually.",
+            category="Data types",
+            icon=":material/data_object:",
+            params=[],
+            apply=None,
+        )] + ops
+
+        ui.banner("info", "Two kinds of operations",
+                  "Cleaning steps (type correction, duplicate removal, column drops, missing "
+                  "values with Drop rows) are applied immediately to the working dataset. "
+                  "Encoding, scaling, outlier treatment and Mean/Median/Most frequent "
+                  "imputation are recorded here and fitted after the train/test split, on "
+                  "the training set only.")
+
+        left, right = st.columns([5, 7], gap="large")
+        with left:
+            op = technique_picker(ops)
+            st.write("")
+            params = parameters_card(op, df)
+        with right:
+            preview_card(op, df, params)
 
     history_section()
 
@@ -65,9 +74,10 @@ def type_parameters_card(df: pd.DataFrame) -> None:
                 ui.banner("error", "Conversion failed", str(exc))
             else:
                 target_type = ", ".join(dict.fromkeys(changes.values()))
-                state.push_operation(new_df, {
+                state.push_deterministic(new_df, {
                     "op_id": "type_correction", "label": "Type correction",
-                    "params": {"columns": list(changes), "to": target_type},
+                    "params": {"columns": list(changes), "to": target_type,
+                               "changes": dict(changes)},
                     "summary": ui.summarize_diff(df, new_df),
                 })
                 state.flash("success", f"Converted {', '.join(changes)} to {target_type}.")
@@ -161,29 +171,61 @@ def parameters_card(op: dict, df: pd.DataFrame) -> dict:
         st.write("")
         if st.button(f"Apply {op['label'].lower()}", type="primary", icon=":material/check:",
                      width="stretch", key="prep-apply"):
-            with st.spinner("Applying..."):
-                ok, new_df = safe.call(op["apply"], df.copy(), **params,
-                                       error_title=f"Could not apply {op['label'].lower()}")
-            if ok and not isinstance(new_df, pd.DataFrame):
-                ui.banner("error", f"Could not apply {op['label'].lower()}",
-                          "The technique did not return a table (see INTEGRATION_GUIDE.md).")
-            elif ok:
-                state.push_operation(new_df, {
-                    "op_id": op["id"], "label": op["label"], "params": params,
-                    "summary": ui.summarize_diff(df, new_df),
-                })
-                state.flash("success", f"{op['label']} applied.")
-                st.rerun()
+            _apply(op, df, params)
     return params
+
+
+def _apply(op: dict, df: pd.DataFrame, params: dict) -> None:
+    if prep.is_statistical(op["id"], params):
+        record = {"op_id": op["id"], "label": op["label"], "params": params}
+        try:
+            preview_df = op["apply"](df.copy(), **params)
+        except ValueError as exc:
+            ui.banner("error", f"Could not record {op['label'].lower()}", str(exc))
+            return
+        except Exception as exc:
+            ui.banner("error", f"Could not record {op['label'].lower()}",
+                      "An unexpected error occurred.")
+            with st.expander("Technical details"):
+                st.caption(f"{type(exc).__name__}: {exc}")
+            return
+        if not isinstance(preview_df, pd.DataFrame):
+            ui.banner("error", f"Could not record {op['label'].lower()}",
+                      "The technique did not return a table.")
+            return
+        record["summary"] = ui.summarize_diff(df, preview_df)
+        state.push_statistical(record)
+        state.flash("success", f"{op['label']} recorded. It will be fitted on the training "
+                               "set when you train a model.")
+        st.rerun()
+        return
+
+    with st.spinner("Applying..."):
+        ok, new_df = safe.call(op["apply"], df.copy(), **params,
+                               error_title=f"Could not apply {op['label'].lower()}")
+    if ok and not isinstance(new_df, pd.DataFrame):
+        ui.banner("error", f"Could not apply {op['label'].lower()}",
+                  "The technique did not return a table (see INTEGRATION_GUIDE.md).")
+    elif ok:
+        state.push_deterministic(new_df, {
+            "op_id": op["id"], "label": op["label"], "params": params,
+            "summary": ui.summarize_diff(df, new_df),
+        })
+        state.flash("success", f"{op['label']} applied.")
+        st.rerun()
 
 
 def preview_card(op: dict, df: pd.DataFrame, params: dict) -> None:
     if op["id"] == "type_correction":
         type_preview_card(df)
         return
+    statistical = prep.is_statistical(op["id"], params)
     with ui.card("preview"):
-        ui.card_title("Before / after preview", "What applying the current settings would change.",
-                      "compass", ui.badge("Live preview", "soft"))
+        ui.card_title("Before / after preview",
+                      "What applying the current settings would change.",
+                      "compass",
+                      ui.badge("After split" if statistical else "Live preview",
+                               "violet" if statistical else "soft"))
         st.write("")
         ok, after = safe.call(op["apply"], df.copy(), **params,
                               error_title="Adjust the parameters to see a preview")
@@ -196,6 +238,8 @@ def preview_card(op: dict, df: pd.DataFrame, params: dict) -> None:
         warnings(op, df, params)
         summary = ui.summarize_diff(df, after)
         ui.diff_summary(summary)
+        st.caption("Preview on the full dataset. During training, these parameters are "
+                   "learned on the training split only.")
         st.write("")
         t_after, t_before = st.tabs([":material/auto_awesome: After", ":material/history: Before"])
         rows = rows_to_show(df, after)
@@ -244,12 +288,13 @@ def highlight(before: pd.DataFrame, after: pd.DataFrame, rows: list):
 
 def history_section() -> None:
     history = st.session_state.history
-    ui.section_title("History", "Operations are applied in order to a working copy. "
-                     "The original import is never modified.", overline="Timeline")
+    ui.section_title("History", "Deterministic operations are applied now; statistical "
+                     "operations are fitted after the train/test split, in the order you list "
+                     "them. The original import is never modified.", overline="Timeline")
     c1, c2 = st.columns([3, 1], gap="large")
     with c1, ui.card("history"):
         if history:
-            ui.timeline(history)
+            ui.timeline(_with_tags(history))
         else:
             ui._html('<p style="color:var(--q-steel);margin:0">No operation applied yet. '
                      "The dataset is identical to the imported file.</p>")
@@ -265,6 +310,15 @@ def history_section() -> None:
         st.write("")
         st.button("Continue to Modeling", type="primary", icon=":material/arrow_forward:",
                   width="stretch", key="prep-next", on_click=state.go_to, args=("modeling",))
+
+
+def _with_tags(history: list[dict]) -> list[dict]:
+    post_ats = {rec.get("at") for rec in st.session_state.prep_recipe_post}
+    tagged = []
+    for rec in history:
+        tag = "after split" if rec.get("at") in post_ats else "applied now"
+        tagged.append({**rec, "label": f"{rec['label']} · {tag}"})
+    return tagged
 
 
 def undo() -> None:

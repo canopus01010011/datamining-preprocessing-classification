@@ -1,3 +1,38 @@
+"""
+modules/classifiers.py - algorithm registry + the two dispatchers.
+
+Owner: C4.5 + CART teammate (single editor of this file). The KNN owner and
+the Naive Bayes teammate only edit their own file in modules/algos/ and ask
+this owner to register their algorithm.
+Status: KNN is registered and dispatched (implemented by the KNN owner).
+The other algorithms are still TODO.
+Called by: views/modeling.py (train_model) and modules/prediction.py (predict_one).
+
+One file per algorithm, so teammates never edit the same file:
+    modules/algos/knn.py          KNN owner (implemented)
+    modules/algos/naive_bayes.py  Naive Bayes teammate (Gaussian + Multinomial)
+    modules/algos/c45.py          C4.5 + CART teammate
+    modules/algos/cart.py         C4.5 + CART teammate
+
+Never rename these functions or change their signatures without telling
+the interface owner.
+
+Registry entry format (one dict per algorithm)
+----------------------------------------------
+{
+    "id":          str   "knn" | "naive_bayes" | "c45" | "cart"
+    "label":       str   full name on the card, e.g. "K-Nearest Neighbors"
+    "short":       str   compact name for charts and tables, e.g. "KNN"
+    "family":      str   pill on the card, e.g. "Instance-based"
+    "description": str   one sentence
+    "icon":        str   Streamlit Material icon, e.g. ":material/hub:"
+    "is_tree":     bool  True -> the interface draws the tree (tree_dot)
+    "params":      list[ParamSpec]  the algorithm file's PARAMS
+                   (ParamSpec format: see modules/preprocessing.py)
+    "module":      the algorithm module (knn, naive_bayes, c45, cart)
+}
+"""
+
 from __future__ import annotations
 
 import time
@@ -5,8 +40,8 @@ from datetime import datetime
 from typing import Any
 
 import pandas as pd
-from sklearn.model_selection import train_test_split
 
+from modules import pipeline
 from modules.algos import knn
 
 MODELS: list[dict[str, Any]] = [
@@ -16,86 +51,70 @@ MODELS: list[dict[str, Any]] = [
      "icon": ":material/hub:", "is_tree": False, "params": knn.PARAMS, "module": knn},
 ]
 
-RANDOM_STATE = 42
 
-
-def split_data(df: pd.DataFrame, target: str, test_size: float):
-    if df is None or df.empty:
-        raise ValueError("The dataset is empty.")
-    if target not in df.columns:
-        raise ValueError(f"The target column '{target}' is not in the dataset.")
-    if not 0 < float(test_size) < 1:
-        raise ValueError("The test set size must be between 0 and 1 (for example 0.2).")
-    if df.shape[1] < 2:
-        raise ValueError("There is no feature column: the dataset only contains the target.")
-    n_missing = int(df[target].isna().sum())
-    if n_missing:
-        raise ValueError(f"The target '{target}' has {n_missing} missing value(s). "
-                         "Remove those rows on the Preprocessing step.")
-    if df[target].nunique() < 2:
-        raise ValueError(f"The target '{target}' has a single class. A classifier needs at least two.")
-
-    X = df.drop(columns=[target])
-    y = df[target]
-    try:
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size,
-                                                            random_state=RANDOM_STATE)
-    except ValueError:
-        raise ValueError("The dataset is too small to split into a training and a test set.") from None
-    return X_train, X_test, y_train.astype(str), y_test.astype(str)
-
-
-def _spec(model_id: str | None) -> dict[str, Any]:
+def train_model(model_id: str, split_input: pd.DataFrame, target: str,
+                params: dict[str, Any], test_size: float,
+                recipe: list[dict[str, Any]]) -> dict[str, Any]:
+    started = time.perf_counter()
     spec = next((m for m in MODELS if m["id"] == model_id), None)
     if spec is None:
-        raise NotImplementedError(f"TODO (teammate): register '{model_id}' in MODELS "
-                                  f"(modules/classifiers.py) and implement modules/algos/{model_id}.py")
-    return spec
+        raise ValueError(f"Unknown algorithm '{model_id}'.")
 
+    fitted_pipeline = pipeline.fit_pipeline(split_input, target, recipe, test_size)
 
-def train_model(model_id: str, df: pd.DataFrame, target: str, params: dict[str, Any],
-                test_size: float) -> dict[str, Any]:
-    started = time.perf_counter()
-    spec = _spec(model_id)
-    module = spec["module"]
-    X_train, X_test, y_train, y_test = split_data(df, target, test_size)
-    features = [str(c) for c in X_train.columns]
+    X_train = fitted_pipeline["X_train"]
+    X_test = fitted_pipeline["X_test"]
+    y_train = fitted_pipeline["y_train"]
+    y_test = fitted_pipeline["y_test"]
+    classes = fitted_pipeline["classes"]
 
-    fitted = module.train(X_train, y_train, dict(params))
-    y_pred = [str(v) for v in module.predict(fitted, X_test)]
-    proba = module.predict_proba(fitted, X_test)
-    classes = sorted(set(y_train) | set(y_test) | set(y_pred))
-    y_proba = proba.reindex(columns=classes, fill_value=0.0).to_numpy(dtype=float).tolist()
-    tree_dot = module.export_tree(fitted, features, classes) if spec.get("is_tree") else None
+    if model_id == "knn":
+        out = knn.train(X_train, X_test, y_train, y_test, params, classes)
+    else:
+        raise NotImplementedError(
+            f"TODO (teammate): dispatch training to modules/algos/{model_id}.py")
 
     return {
         "model_id": model_id,
         "label": spec["label"],
-        "model": {"model_id": model_id, "fitted": fitted, "features": features},
-        "classes": classes,
-        "features": features,
-        "y_test": [str(v) for v in y_test],
-        "y_pred": y_pred,
-        "y_proba": y_proba,
-        "n_train": int(len(X_train)),
-        "n_test": int(len(X_test)),
-        "params": dict(params),
+        "model": {
+            "model_id": model_id,
+            "fitted": {
+                "model": out["model"],
+                "features": out["features"],
+                "classes": out["classes"],
+                "pipeline": fitted_pipeline,
+            },
+        },
+        "classes": out["classes"],
+        "features": out["features"],
+        "input_columns": fitted_pipeline["input_columns"],
+        "y_test": out["y_test"],
+        "y_pred": out["y_pred"],
+        "y_proba": out.get("y_proba"),
+        "n_train": out["n_train"],
+        "n_test": out["n_test"],
+        "params": out["params"],
         "train_time_s": round(time.perf_counter() - started, 2),
-        "tree_dot": tree_dot,
+        "tree_dot": None,
         "trained_at": datetime.now().strftime("%H:%M:%S"),
+        "warnings": list(fitted_pipeline.get("warnings") or []),
     }
 
 
 def predict_one(model: Any, input_row: dict[str, Any]) -> dict[str, Any]:
-    spec = _spec(model.get("model_id") if isinstance(model, dict) else None)
-    module = spec["module"]
-    features = list(model["features"])
-    absent = [f for f in features if f not in input_row]
-    if absent:
-        raise ValueError(f"A value is missing for: {', '.join(absent)}.")
-    X = pd.DataFrame([[input_row[f] for f in features]], columns=features)
-    label = str(module.predict(model["fitted"], X)[0])
-    row = module.predict_proba(model["fitted"], X).iloc[0]
-    probabilities = {str(c): float(p) for c, p in row.items()}
-    probabilities = dict(sorted(probabilities.items(), key=lambda kv: kv[1], reverse=True))
-    return {"label": label, "probabilities": probabilities}
+    model_id = model.get("model_id") if isinstance(model, dict) else None
+    fitted = model.get("fitted") if isinstance(model, dict) else None
+    if fitted is None:
+        raise ValueError("The model is not fitted.")
+
+    fitted_pipeline = fitted.get("pipeline")
+    if fitted_pipeline is None:
+        raise ValueError("The model has no fitted preprocessing pipeline.")
+
+    transformed = pipeline.transform_instance(fitted_pipeline, input_row)
+
+    if model_id == "knn":
+        return knn.predict(fitted, transformed)
+    raise NotImplementedError(
+        f"TODO (teammate): dispatch the prediction to modules/algos/{model_id}.py")

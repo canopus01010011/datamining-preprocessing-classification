@@ -1,3 +1,15 @@
+"""Step 6 - Prediction: classify one new instance with a trained model.
+
+The input form is generated from the original feature columns (before
+encoding / scaling). Values entered by the user are replayed through the
+fitted preprocessing pipeline stored on the trained model, so the estimator
+receives exactly the transformation it was trained on. Calls (through
+ui.safe): input_schema() describes the form, predict_instance() returns the
+predicted class with probabilities. For a really implemented model (KNN),
+the form falls back to ui.default_input_schema() and the prediction to
+modules.classifiers.predict_one(), which replays the pipeline internally.
+"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -30,17 +42,16 @@ def render() -> None:
     with left, ui.card("pred-form", "active"):
         ui.card_title("Instance", "Values default to each column's median or most frequent value.", "sliders")
         st.write("")
-        # Display labels are the options themselves (mapped back to ids), so the
-        # widget value stays a plain string.
-        labels = {name(m) + (f"  ·  F1 {s.metrics[m]['f1']:.2f}" if m in s.metrics else "")
-                  + ("  ★ best" if m == best and m in s.metrics else ""): m for m in trained}
+        labels = {name(m) + (f"  \u00b7  F1 {s.metrics[m]['f1']:.2f}" if m in s.metrics else "")
+                  + ("  \u2605 best" if m == best and m in s.metrics else ""): m for m in trained}
         by_id = {m: lab for lab, m in labels.items()}
         default = ui.remembered("pred-model", best)
         choice = st.selectbox("Model", list(labels), key="pred-model",
                               index=list(labels).index(by_id.get(default, by_id[best])))
         mid = labels[choice]
         ui.remember("pred-model", mid)
-        features = [f for f in s.trained_models[mid]["features"] if f in df.columns]
+        input_columns = _input_columns(mid)
+        features = [f for f in input_columns if f in df.columns]
         ok, schema = _schema(df, features, mid)
         if ok:
             st.button("Fill with a random row from the dataset", icon=":material/casino:",
@@ -59,9 +70,13 @@ def render() -> None:
         _result(s.last_prediction, name)
 
 
-# --------------------------------------------------------------------------
+def _input_columns(mid: str) -> list[str]:
+    fitted = st.session_state.trained_models[mid]["model"]["fitted"]
+    pipeline = fitted.get("pipeline") or {}
+    return list(pipeline.get("input_columns") or st.session_state.trained_models[mid].get("features") or [])
+
+
 def _schema(df: pd.DataFrame, features: list[str], mid: str) -> tuple[bool, Any]:
-    """modules.prediction.input_schema(), or the interface's form for a real model."""
     title = "The input form could not be built"
     if safe.demo_mode() or not safe.is_real_model(mid):
         return safe.core("input_schema", df, features, error_title=title)
@@ -72,7 +87,6 @@ def _schema(df: pd.DataFrame, features: list[str], mid: str) -> tuple[bool, Any]
 
 
 def _predict(mid: str, row: dict[str, Any]) -> tuple[bool, Any]:
-    """modules.prediction.predict_instance(), or classifiers.predict_one() for a real model."""
     s = st.session_state
     trained = s.trained_models[mid]
     real = safe.is_real_model(mid)
@@ -95,7 +109,6 @@ def _key(feature: str) -> str:
 
 
 def _inputs(schema: list[dict[str, Any]]) -> dict[str, Any]:
-    """Draw one widget per field of modules.prediction.input_schema()."""
     row: dict[str, Any] = {}
     cols = st.columns(2, gap="medium")
     for i, field in enumerate(schema):
@@ -127,7 +140,6 @@ def _inputs(schema: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _fill_random(df: pd.DataFrame, schema: list[dict[str, Any]]) -> None:
-    """Copy a random dataset row into the form (missing values -> field default)."""
     sample = df.sample(1).iloc[0]
     for field in schema:
         value = sample[field["name"]]

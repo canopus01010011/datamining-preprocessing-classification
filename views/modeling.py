@@ -1,3 +1,12 @@
+
+"""Step 4 - Modeling: choose the target, split, tune and train classifiers.
+
+One card per entry of the MODELS registry (modules/classifiers.py, or
+ui/demo_data.py in DEMO_MODE); hyperparameter widgets come from each entry's
+"params" list. Calls (through ui.safe): train_model, compute_metrics and,
+on the KNN card, modules/algos/knn.py accuracy_vs_k() for the "Choose k" chart.
+"""
+
 from __future__ import annotations
 
 import math
@@ -129,6 +138,11 @@ def _setup_card(df: pd.DataFrame) -> str | None:
             ui.banner("info", f"Categorical features detected: {', '.join(cats)}.",
                       "Distance-based models such as KNN usually need them encoded "
                       "(Preprocessing → Categorical encoding).")
+        post = len(st.session_state.prep_recipe_post)
+        if post:
+            ui.banner("info", f"{post} statistical operation(s) pending.",
+                      "They are fitted on the training split only, in the order chosen on "
+                      "the Preprocessing step, each time you train a model.")
     return s.target
 
 
@@ -156,7 +170,7 @@ def _model_card(spec: dict, ready: bool, df: pd.DataFrame, target: str | None) -
                 params = {}
                 st.caption("No hyperparameter declared yet (PARAMS is empty in the algorithm file).")
         if spec["id"] == "knn":
-            _choose_k(df, target, params, ready)
+            _choose_k(params, ready)
         if result:
             _trained_summary(spec, result, metrics)
         st.write("")
@@ -171,6 +185,8 @@ def _trained_summary(spec: dict, result: dict, metrics: dict | None) -> None:
     used = ", ".join(f"{k} = {v}" for k, v in (result.get("params") or {}).items())
     ui.banner("success", f"{spec['short']} trained on {result['n_train']} rows, tested on {result['n_test']}",
               f"{used + ' · ' if used else ''}{result['train_time_s']} s at {result['trained_at']}.")
+    for message in result.get("warnings") or []:
+        ui.banner("warning", "Preprocessing note", message)
     if not metrics:
         st.caption("Metrics appear on the Evaluation step once modules/evaluation.py is implemented.")
 
@@ -187,9 +203,13 @@ def _knn_warning() -> None:
               on_click=state.go_to, args=("preprocessing",))
 
 
-def _curve_signature(df: pd.DataFrame, target: str | None, params: dict) -> tuple:
+def _curve_signature(pipeline: dict | None, params: dict, k_max: int) -> tuple:
+    if pipeline is None:
+        return (None,)
     s = st.session_state
-    return (id(df), len(s.history), target, s.test_size, params.get("metric"))
+    return (id(pipeline["X_train"]), pipeline["X_train"].shape[0],
+            pipeline["X_test"].shape[0], pipeline["features"] and tuple(pipeline["features"]),
+            params.get("metric"), params.get("weights"), k_max, len(s.prep_recipe_post))
 
 
 def _use_k(k: int) -> None:
@@ -197,86 +217,44 @@ def _use_k(k: int) -> None:
     ui.remember(_K_KEY, int(k))
 
 
-def _knn_blockers(df: pd.DataFrame, target: str | None) -> list[str]:
-    if not target or target not in df.columns:
-        return ["Choose a target column in Training setup."]
-    X = df.drop(columns=[target])
-    problems = []
-    text_cols = [str(c) for c in X.columns if not pd.api.types.is_numeric_dtype(X[c])]
-    if text_cols:
-        problems.append(f"Encode these text columns (Categorical encoding) or drop them: "
-                        f"{', '.join(text_cols)}.")
-    missing = X.isna().sum()
-    missing = missing[missing > 0]
-    if len(missing):
-        problems.append("Handle the missing values (Handle missing values) in: "
-                        + ", ".join(f"{c} ({n})" for c, n in missing.items()) + ".")
-    n_target_missing = int(df[target].isna().sum())
-    if n_target_missing:
-        problems.append(f"Remove the {n_target_missing} row(s) where the target '{target}' is missing.")
-    return problems
-
-
-def _compute_curve(df: pd.DataFrame, target: str, params: dict, sig: tuple) -> None:
+def _choose_k(params: dict, ready: bool) -> None:
     s = st.session_state
-    curve = None
-    with st.spinner("Cross-validating KNN for k = 1 to 20..."):
-        ok, parts = safe.core("split_data", df, target, s.test_size,
-                              error_title="The data could not be split")
-        if ok:
-            X_train, _, y_train, _ = parts
-            ok, curve = safe.core("accuracy_vs_k", X_train, y_train, 20,
-                                  params.get("metric", "euclidean"),
-                                  error_title="The accuracy curve could not be computed")
-    s[_CURVE_KEY] = {"sig": sig, "data": curve if ok else None}
+    pipeline = s.pipeline
+    with st.expander("Choose k", icon=":material/insights:"):
+        st.caption("Trains KNN for every k from 1 to the value below, on the same train / test split "
+                   "and with the distance and weighting chosen above, then plots the test accuracy.")
+        k_max = st.slider("Largest k to try", 2, 25, ui.remembered("knn-kmax", 25), key="knn-kmax")
+        ui.remember("knn-kmax", k_max)
+        sig = _curve_signature(pipeline, params, k_max)
+        if pipeline is None:
+            st.caption("Train KNN once to enable this chart.")
+        if st.button("Plot accuracy vs k", icon=":material/show_chart:", key="knn-plot",
+                     disabled=not ready or pipeline is None, width="stretch"):
+            with st.spinner("Training KNN for each k..."):
+                ok, curve = safe.core(
+                    "accuracy_vs_k",
+                    pipeline["X_train"], pipeline["X_test"], pipeline["y_train"], pipeline["y_test"],
+                    k_max, params.get("metric", "euclidean"), params.get("weights", "uniform"),
+                    error_title="The accuracy curve could not be computed")
+            s[_CURVE_KEY] = {"sig": sig, "data": curve} if ok else None
 
-
-def _choose_k(df: pd.DataFrame, target: str | None, params: dict, ready: bool) -> None:
-    s = st.session_state
-    with st.expander("Choose k: accuracy vs k", icon=":material/insights:", expanded=True):
-        st.caption("As in TP 2: for k = 1 to 20, 5-fold cross-validation on the training set "
-                   "(same split as training, distance chosen in Hyperparameters), then the mean "
-                   "accuracy per k. The best k is the highest point of the curve.")
-        blockers = _knn_blockers(df, target)
-        if blockers:
-            ui.banner("warning", "The curve appears once the data is ready for KNN",
-                      " ".join(f"{i}. {p}" for i, p in enumerate(blockers, 1)))
-            st.button("Fix it on Preprocessing", icon=":material/arrow_back:", key="knn-curve-to-prep",
-                      on_click=state.go_to, args=("preprocessing",), width="stretch")
-            return
-
-        sig = _curve_signature(df, target, params)
         saved = s.get(_CURVE_KEY)
-        if not saved or saved["sig"] != sig:
-            _compute_curve(df, target, params, sig)
-            saved = s.get(_CURVE_KEY)
-        curve = saved["data"] if saved else None
+        if not saved:
+            return
+        if saved["sig"] != sig:
+            st.caption("The data or the settings changed since the last curve. Plot it again.")
+            return
+        curve: pd.DataFrame = saved["data"]
         if curve is None or curve.empty:
             return
         best = curve.loc[curve["accuracy"].idxmax()]
         best_k, best_acc = int(best["k"]), float(best["accuracy"])
-        current = s.get(_K_KEY, params.get("k"))
-        current_row = curve[curve["k"] == current]
-        current_acc = float(current_row["accuracy"].iloc[0]) if len(current_row) else None
-
-        ui.metric_row([
-            ui.metric_card("Best k", best_k, f"{best_acc:.1%} mean accuracy", "target", "lime"),
-            ui.metric_card("Current k", current if current is not None else "-",
-                           f"{current_acc:.1%} mean accuracy" if current_acc is not None else "outside 1 to 20",
-                           "sliders", "electric"),
-        ])
-        st.write("")
 
         fig = go.Figure()
         fig.add_trace(go.Scatter(
-            x=curve["k"], y=curve["accuracy"], mode="lines+markers", name="Mean accuracy",
+            x=curve["k"], y=curve["accuracy"], mode="lines+markers", name="Test accuracy",
             line=dict(color=ui.ELECTRIC, width=2.5), marker=dict(size=6, color=ui.ELECTRIC),
-            hovertemplate="k = %{x}<br>mean accuracy = %{y:.1%}<extra></extra>"))
-        if current_acc is not None and current != best_k:
-            fig.add_trace(go.Scatter(
-                x=[current], y=[current_acc], mode="markers", name="Current k",
-                marker=dict(size=12, color="rgba(0,0,0,0)", line=dict(color=ui.CARBON, width=2)),
-                hovertemplate="Current k = %{x}<br>mean accuracy = %{y:.1%}<extra></extra>"))
+            hovertemplate="k = %{x}<br>accuracy = %{y:.1%}<extra></extra>"))
         fig.add_trace(go.Scatter(
             x=[best_k], y=[best_acc], mode="markers+text", name="Best k",
             marker=dict(size=16, color=ui.LIME, symbol="star", line=dict(color=ui.CARBON, width=1.5)),
@@ -284,17 +262,17 @@ def _choose_k(df: pd.DataFrame, target: str | None, params: dict, ready: bool) -
             textposition=("top right" if best_k <= len(curve) / 3 else
                           "top left" if best_k >= 2 * len(curve) / 3 else "top center"),
             textfont=dict(color=ui.CARBON, size=12),
-            hovertemplate="Best k = %{x}<br>mean accuracy = %{y:.1%}<extra></extra>"))
-        fig.add_vline(x=best_k, line=dict(color=ui.LIME, width=2, dash="dash"))
+            hovertemplate="Best k = %{x}<br>accuracy = %{y:.1%}<extra></extra>"))
         lo = max(0.0, float(curve["accuracy"].min()) - 0.05)
         fig.update_layout(showlegend=False, margin=dict(l=8, r=8, t=24, b=8),
                           xaxis=dict(title="k (number of neighbors)", dtick=1 if len(curve) <= 15 else 2,
                                      range=[0.5, len(curve) + 0.5]),
-                          yaxis=dict(title="Mean accuracy (5-fold CV)", tickformat=".0%",
+                          yaxis=dict(title="Test accuracy", tickformat=".0%",
                                      range=[lo, 1.08],
                                      tickvals=[t / 20 for t in range(math.ceil(lo * 20), 21)]))
         ui.plot(fig, key="knn-curve", height=300)
-        st.caption("On a tie, the smallest k is kept.")
+        st.caption(f"★ Best k = {best_k} ({best_acc:.1%} test accuracy). On a tie, the smallest k is kept.")
+        current = s.get(_K_KEY)
         st.button(f"Use best k (k = {best_k})", icon=":material/check:", key="knn-use-best",
                   type="primary", width="stretch", disabled=current == best_k,
                   on_click=_use_k, args=(best_k,),
@@ -306,15 +284,18 @@ def _train(model_ids: list[str], specs: dict[str, dict], df: pd.DataFrame, targe
     s = st.session_state
     n = len(model_ids)
     failures = 0
+    recipe = list(s.prep_recipe_post)
     with st.status(f"Training {n} model{'s' * (n > 1)}...", expanded=True) as status:
         bar = st.progress(0.0)
         for i, mid in enumerate(model_ids):
             spec = specs[mid]
             st.write(f"Training **{spec['label']}**...")
-            ok, res = safe.core("train_model", mid, df, target, all_params[mid], test_size,
+            ok, res = safe.core("train_model", mid, s.processed_df, target, all_params[mid],
+                                test_size, recipe,
                                 error_title=f"{spec['label']} could not be trained")
             if ok:
                 s.trained_models[mid] = res
+                s.pipeline = res["model"]["fitted"]["pipeline"]
                 ok_m, met = safe.core("compute_metrics", res["y_test"], res["y_pred"], res["classes"],
                                       error_title=f"Metrics for {spec['label']} failed",
                                       quiet_pending=True)

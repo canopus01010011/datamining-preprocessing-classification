@@ -1,16 +1,28 @@
-
-
 from __future__ import annotations
 import re
 from typing import Any
 import numpy as np
 import pandas as pd
 
-_MAX_ONE_HOT_CATEGORIES = 100      
+_MAX_ONE_HOT_CATEGORIES = 100
+IQR_FACTOR = 1.5
+
+_STATISTICAL_OPS = frozenset({
+    "encoding",
+    "minmax",
+    "zscore",
+    "outliers",
+})
+
+
+def is_statistical(op_id: str, params: dict[str, Any] | None = None) -> bool:
+    if op_id == "missing_values":
+        strategy = (params or {}).get("strategy", "Mean")
+        return strategy != "Drop rows"
+    return op_id in _STATISTICAL_OPS
 
 
 def check_col(df: pd.DataFrame, columns: list[str] | None, what: str = "column") -> list[str]:
-   
     cols = [str(c) for c in (columns or [])]
     if not cols:
         raise ValueError(f"Select at least one {what}.")
@@ -25,7 +37,6 @@ def datetime(s: pd.Series) -> bool:
 
 
 def check_num(df: pd.DataFrame, cols: list[str]) -> None:
-    
     bad = [c for c in cols if not pd.api.types.is_numeric_dtype(df[c])]
     if bad:
         raise ValueError(
@@ -50,14 +61,11 @@ def missing_col(df: pd.DataFrame) -> list[str]:
     return [str(c) for c in df.columns if df[c].isna().any()]
 
 
-# 1. Missing values
-
 MISSING_STRATEGIES = ["Mean", "Median", "Most frequent", "Drop rows"]
 
 
 def missing_val(df: pd.DataFrame, strategy: str = "Mean",
                           columns: list[str] | None = None) -> pd.DataFrame:
-    
     if strategy not in MISSING_STRATEGIES:
         raise ValueError(f"Unknown strategy '{strategy}'.")
 
@@ -111,19 +119,15 @@ def missing_val(df: pd.DataFrame, strategy: str = "Mean",
             is_integer = pd.api.types.is_integer_dtype(col)
 
             if is_integer and float(fill_value).is_integer():
-               
                 out[c] = col.fillna(int(fill_value)).astype(col.dtype)
 
             elif is_integer:
-                
                 out[c] = col.astype("Float64").fillna(float(fill_value))
 
             else:
-                
                 out[c] = col.fillna(fill_value)
 
         else:
-            
             out[c] = out[c].fillna(
                 out[c].mode(dropna=True).iloc[0]
             )
@@ -131,18 +135,8 @@ def missing_val(df: pd.DataFrame, strategy: str = "Mean",
     return out
 
 
-
-
-
-
-
-
-
-
-
 def drop_col_missing(df: pd.DataFrame, threshold: float = 50.0,
                               columns: list[str] | None = None) -> pd.DataFrame:
-    
     out = df.copy()
     scope = [str(c) for c in (columns or out.columns)]
     share = {c: 100.0 * out[c].isna().mean() for c in scope}
@@ -156,7 +150,6 @@ def drop_col_missing(df: pd.DataFrame, threshold: float = 50.0,
 
 
 def missing_overview(df: pd.DataFrame) -> pd.DataFrame:
-    
     rows = [{"Column": str(c), "Type": str(df[c].dtype), "Missing": int(df[c].isna().sum()),
              "Missing %": prcnt(int(df[c].isna().sum()), len(df))}
             for c in df.columns if df[c].isna().any()]
@@ -188,10 +181,7 @@ def warn_missing(df: pd.DataFrame, strategy: str = "Mean",
     return []
 
 
-# 2. Duplicate rows
-
 def remove_dup(df: pd.DataFrame, keep: str = "first") -> pd.DataFrame:
-   
     if keep not in ("first", "last"):
         raise ValueError("Keep must be 'first' or 'last'.")
     n_dup = int(df.duplicated(keep=keep).sum())
@@ -201,7 +191,7 @@ def remove_dup(df: pd.DataFrame, keep: str = "first") -> pd.DataFrame:
 
 
 def advice_dup(df: pd.DataFrame) -> dict[str, Any]:
-    extra = int(df.duplicated().sum())                       
+    extra = int(df.duplicated().sum())
     if extra == 0:
         return {"title": "Duplicated rows", "message": "No duplicated rows in this dataset."}
     involved = df[df.duplicated(keep=False)]
@@ -218,7 +208,6 @@ _ID_TOKENS = {"id", "index", "idx", "key", "uuid", "ident", "identifier"}
 
 
 def drop_col(df: pd.DataFrame, columns: list[str] | None = None) -> pd.DataFrame:
-    
     cols = check_col(df, columns)
     if len(set(cols)) >= df.shape[1]:
         raise ValueError("You cannot drop every column.")
@@ -231,7 +220,6 @@ def looks_id(name: str) -> bool:
 
 
 def suggest_col_drop(df: pd.DataFrame, corr_threshold: float = 0.9) -> pd.DataFrame:
-    
     rows: list[dict[str, str]] = []
 
     def add(col: str, reason: str, details: str, advice: str) -> None:
@@ -241,8 +229,6 @@ def suggest_col_drop(df: pd.DataFrame, corr_threshold: float = 0.9) -> pd.DataFr
     n = len(df)
     constant: set[str] = set()
 
-    # 1. constant columns
-    
     for c in cols:
         s = df[c]
         if s.nunique(dropna=True) <= 1:
@@ -251,7 +237,6 @@ def suggest_col_drop(df: pd.DataFrame, corr_threshold: float = 0.9) -> pd.DataFr
             detail = "only missing values" if value is None else f"always '{value}'"
             add(c, "Constant column", detail, "Safe to drop")
 
-    
     buckets: dict[int, list[str]] = {}
     duplicated: set[str] = set()
     for c in cols:
@@ -266,7 +251,6 @@ def suggest_col_drop(df: pd.DataFrame, corr_threshold: float = 0.9) -> pd.DataFr
         else:
             buckets[key].append(c)
 
-    
     nums = [c for c in cols if c not in constant | duplicated
             and pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c])]
     if len(nums) >= 2:
@@ -291,7 +275,6 @@ def suggest_col_drop(df: pd.DataFrame, corr_threshold: float = 0.9) -> pd.DataFr
                 else:
                     add(later, "Highly correlated", f"r = {r:.3f} with '{earlier}'", "Check first")
 
-    
     for c in cols:
         if c in constant or c in duplicated or n == 0:
             continue
@@ -307,12 +290,11 @@ def suggest_col_drop(df: pd.DataFrame, corr_threshold: float = 0.9) -> pd.DataFr
             if mean != 0 and std / abs(mean) < 1e-3:
                 add(c, "Very low variance", f"std / mean = {std / abs(mean):.1e}", "Check first")
 
-    # 6. identifier-like columns
     for c in cols:
         s = df[c].dropna()
         if len(s) < 2 or c in constant:
             continue
-        ratio = s.nunique() / len(s)              
+        ratio = s.nunique() / len(s)
         integer = pd.api.types.is_integer_dtype(s)
         sequential = integer and int(s.max()) - int(s.min()) + 1 == s.nunique()
         text = (not pd.api.types.is_numeric_dtype(s)) and not datetime(s)
@@ -343,13 +325,11 @@ def advice_drop_col(df: pd.DataFrame) -> dict[str, Any]:
             "select": {"columns": unique}, "select_label": "Select all suggested columns"}
 
 
-
 _RANGES = {"0 to 1": (0.0, 1.0), "-1 to 1": (-1.0, 1.0)}
 
 
 def min_max_normalization(df: pd.DataFrame, columns: list[str] | None = None,
                           feature_range: str = "0 to 1") -> pd.DataFrame:
-    
     if feature_range not in _RANGES:
         raise ValueError(f"Unknown range '{feature_range}'.")
     lo, hi = _RANGES[feature_range]
@@ -368,7 +348,6 @@ def min_max_normalization(df: pd.DataFrame, columns: list[str] | None = None,
 
 def z_score_standardization(df: pd.DataFrame,
                             columns: list[str] | None = None) -> pd.DataFrame:
-    
     cols = check_col(df, columns)
     check_num(df, cols)
     out = df.copy()
@@ -380,7 +359,6 @@ def z_score_standardization(df: pd.DataFrame,
 
 
 def scaled_state(s: pd.Series) -> str | None:
-   
     s = s.dropna().astype("float64")
     if len(s) < 3 or s.nunique() <= 2:
         return None
@@ -423,15 +401,12 @@ def warn_zscore(df: pd.DataFrame, columns: list[str] | None = None) -> list[str]
     return scaling_warnings(df, columns, "zscore")
 
 
-
 def clean_cat_val(
     df: pd.DataFrame,
     columns: list[str] | None = None,
     trim_whitespace: bool = True,
     lowercase: bool = True
 ) -> pd.DataFrame:
-   
-
     if not trim_whitespace and not lowercase:
         raise ValueError("Select at least one cleaning option.")
 
@@ -461,14 +436,11 @@ def clean_cat_val(
     return out
 
 
-
-
 ENCODING_METHODS = ["Label encoding", "One-hot encoding"]
 
 
 def cat_encoding(df: pd.DataFrame, columns: list[str] | None = None,
                          method: str = "Label encoding") -> pd.DataFrame:
-    
     if method not in ENCODING_METHODS:
         raise ValueError(f"Unknown method '{method}'.")
     cols = check_col(df, columns)
@@ -524,7 +496,84 @@ def warn_encoding(df: pd.DataFrame, columns: list[str] | None = None,
     return msgs
 
 
-# ------------------------------------------------------------
+OUTLIER_MODES = ["Keep", "Cap (IQR)", "Replace with Mean"]
+
+
+def outlier_bounds(s: pd.Series) -> dict[str, float]:
+    clean = s.dropna().astype("float64")
+    if clean.empty or clean.nunique() <= 2:
+        return {}
+    q1, q3 = float(clean.quantile(0.25)), float(clean.quantile(0.75))
+    iqr = q3 - q1
+    lower = q1 - IQR_FACTOR * iqr
+    upper = q3 + IQR_FACTOR * iqr
+    inside = clean[(clean >= lower) & (clean <= upper)]
+    mean_inside = float(inside.mean()) if not inside.empty else float(clean.mean())
+    return {"q1": q1, "q3": q3, "iqr": iqr, "lower": lower, "upper": upper,
+            "mean": mean_inside, "n_outliers": int(((clean < lower) | (clean > upper)).sum())}
+
+
+def outlier_iqr(df: pd.DataFrame, columns: list[str] | None = None,
+                mode: str = "Keep",
+                bounds: dict[str, dict[str, float]] | None = None) -> pd.DataFrame:
+    if mode not in OUTLIER_MODES:
+        raise ValueError(f"Unknown treatment '{mode}'.")
+    if mode == "Keep":
+        return df.copy()
+    cols = check_col(df, columns)
+    check_num(df, cols)
+    out = df.copy()
+    for c in cols:
+        s = asfloat(out[c], c)
+        b = bounds.get(c) if bounds and c in bounds else outlier_bounds(s)
+        if not b:
+            continue
+        if mode == "Cap (IQR)":
+            out[c] = s.clip(lower=b["lower"], upper=b["upper"])
+        elif mode == "Replace with Mean":
+            mask = (s < b["lower"]) | (s > b["upper"])
+            out[c] = s.where(~mask, b["mean"])
+    return out
+
+
+def advice_outlier(df: pd.DataFrame) -> dict[str, Any]:
+    nums = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])
+            and not pd.api.types.is_bool_dtype(df[c])]
+    rows = []
+    for c in nums:
+        b = outlier_bounds(df[c])
+        if not b:
+            continue
+        rows.append({"Column": str(c), "Q1": b["q1"], "Q3": b["q3"], "IQR": b["iqr"],
+                     "Lower bound": b["lower"], "Upper bound": b["upper"],
+                     "Outliers": b["n_outliers"]})
+    if not rows:
+        return {"title": "IQR outliers",
+                "message": "No numeric column with a usable spread was found."}
+    return {"title": "IQR outliers per column",
+            "message": f"{len(rows)} numeric column(s) analysed with the 1.5 x IQR rule. "
+                       "Nothing is changed until you press Apply.",
+            "table": pd.DataFrame(rows)}
+
+
+def warn_outlier(df: pd.DataFrame, columns: list[str] | None = None,
+                 mode: str = "Keep") -> list[str]:
+    if mode == "Keep":
+        return []
+    cols = [c for c in (columns or []) if c in df.columns
+            and pd.api.types.is_numeric_dtype(df[c])
+            and not pd.api.types.is_bool_dtype(df[c])]
+    msgs: list[str] = []
+    missing = [c for c in cols if df[c].isna().any()]
+    if missing:
+        msgs.append(f"{', '.join(missing)} contain missing values: fill them first, the IQR is "
+                    "computed on the non-missing values only.")
+    binary = [c for c in cols if df[c].dropna().nunique() <= 2]
+    if binary:
+        msgs.append(f"{', '.join(binary)} only take two values (0/1): outlier treatment is usually "
+                    "pointless there.")
+    return msgs
+
 
 PREPROCESSING_OPS: list[dict[str, Any]] = [
     {
@@ -616,6 +665,23 @@ PREPROCESSING_OPS: list[dict[str, Any]] = [
         ],
         "apply": drop_col,
         "advisor": advice_drop_col,
+    },
+    {
+        "id": "outliers",
+        "label": "Outlier treatment (IQR)",
+        "description": "Detect values outside Q1 - 1.5 x IQR and Q3 + 1.5 x IQR and keep, cap, "
+                       "or replace them with the mean of the non-outliers.",
+        "category": "Cleaning",
+        "icon": ":material/compress:",
+        "params": [
+            {"name": "columns", "label": "Numeric columns", "widget": "multiselect",
+             "options_from": "numeric_columns", "default": []},
+            {"name": "mode", "label": "Treatment", "widget": "selectbox",
+             "options": OUTLIER_MODES, "default": "Keep"},
+        ],
+        "apply": outlier_iqr,
+        "advisor": advice_outlier,
+        "warn": warn_outlier,
     },
     {
         "id": "encoding",

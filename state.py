@@ -10,21 +10,19 @@ type and meaning. Views never invent new keys; they import helpers from here.
     visited           set[str]                      step ids the user has opened
     raw_df            pd.DataFrame | None           dataset exactly as imported
     dataset_meta      dict | None                   name, format, size_kb, source, loaded_at
-    source_id         str | None                    id of the last upload parsed successfully (avoids re-parsing)
-    processed_df      pd.DataFrame | None           dataset after preprocessing (starts = raw_df)
-    history           list[dict]                    applied operations, oldest first:
-                                                    {op_id, label, params, summary, at}
-    snapshots         list[pd.DataFrame]            processed_df BEFORE each history item (Undo)
+    source_id         str | None                    id of the last upload parsed successfully
+    processed_df      pd.DataFrame | None           dataset after deterministic preprocessing
+    history           list[dict]                    applied operations, oldest first
+    snapshots         list[pd.DataFrame]            processed_df BEFORE each history item
+    prep_recipe_pre   list[dict]                    deterministic operations, in user order
+    prep_recipe_post  list[dict]                    statistical operations, in user order
+    pipeline          dict | None                   fitted pipeline
     target            str | None                    class column chosen on the Modeling page
     test_size         float                         held-out share, 0.1 - 0.5
-    trained_models    dict[str, dict]               model_id -> modules.classifiers.train_model() result
-    metrics           dict[str, dict]               model_id -> modules.evaluation.compute_metrics()
-    last_prediction   dict | None                   {model_id, input, result} of the last prediction
-    flash             list[tuple[str, str]]         (kind, message) toasts shown after a rerun
-
-Widget keys (managed by Streamlit, prefixed per page: "exp-", "prep-", "hp-",
-"model-", "eval-", "pred-") are UI-only. "_keep:<widget key>" entries mirror
-parameter widgets so values survive page switches (ui.components.remember).
+    trained_models    dict[str, dict]               model_id -> training result
+    metrics           dict[str, dict]               model_id -> metrics
+    last_prediction   dict | None                   last prediction
+    flash             list[tuple[str, str]]         toasts shown after a rerun
 """
 
 from __future__ import annotations
@@ -36,12 +34,6 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-# Navigation locking.
-#   False (default): a step is locked in the sidebar until its prerequisite
-#                    exists (data for steps 2-4, a trained model for 5-6).
-#   True:            every step can be opened at any time (review mode). A page
-#                    whose prerequisite is missing shows a "No dataset yet" /
-#                    "No trained model yet" card instead of its content.
 UNLOCK_ALL_STEPS: bool = False
 
 DEFAULTS: dict[str, Any] = {
@@ -53,6 +45,9 @@ DEFAULTS: dict[str, Any] = {
     "processed_df": None,
     "history": [],
     "snapshots": [],
+    "prep_recipe_pre": [],
+    "prep_recipe_post": [],
+    "pipeline": None,
     "target": None,
     "test_size": 0.2,
     "trained_models": {},
@@ -61,7 +56,6 @@ DEFAULTS: dict[str, Any] = {
     "flash": [],
 }
 
-# Ordered workflow. "requires" names the prerequisite checked by is_unlocked().
 STEPS: list[dict[str, str]] = [
     {"id": "import", "label": "Import", "hint": "Load a dataset", "requires": ""},
     {"id": "exploration", "label": "Exploration", "hint": "Understand the data", "requires": "data"},
@@ -74,16 +68,12 @@ STEP_IDS = [s["id"] for s in STEPS]
 
 
 def init_state() -> None:
-    """Create every missing key with a fresh copy of its default."""
     for key, value in DEFAULTS.items():
         if key not in st.session_state:
             st.session_state[key] = copy.deepcopy(value)
 
 
-# --- Navigation -----------------------------------------------------------
-
 def step_info(step_id: str) -> dict[str, Any]:
-    """Registry entry plus its 1-based number."""
     idx = STEP_IDS.index(step_id)
     return {**STEPS[idx], "num": idx + 1}
 
@@ -119,7 +109,6 @@ def is_done(step_id: str) -> bool:
 
 
 def step_status(step_id: str) -> str:
-    """One of "current", "done", "todo", "locked" (never "locked" if UNLOCK_ALL_STEPS)."""
     if st.session_state.step == step_id:
         return "current"
     if not is_unlocked(step_id):
@@ -128,7 +117,6 @@ def step_status(step_id: str) -> str:
 
 
 def go_to(step_id: str) -> None:
-    """Navigate (use as an on_click callback; no st.rerun needed)."""
     if step_id in STEP_IDS:
         st.session_state.step = step_id
 
@@ -137,31 +125,29 @@ def mark_visited(step_id: str) -> None:
     st.session_state.visited.add(step_id)
 
 
-# --- Dataset lifecycle ----------------------------------------------------
-
 def set_dataset(df: pd.DataFrame, meta: dict[str, Any]) -> None:
-    """Install a newly imported dataset and reset everything downstream."""
     s = st.session_state
     s.raw_df = df
     s.processed_df = df.copy()
     s.dataset_meta = {**meta, "loaded_at": datetime.now().strftime("%H:%M")}
     s.history, s.snapshots = [], []
+    s.prep_recipe_pre, s.prep_recipe_post = [], []
+    s.pipeline = None
     s.target = None
     s.visited = {"import"}
     clear_models()
 
 
 def clear_dataset() -> None:
-    """Forget the dataset and every result derived from it."""
-    for key in ("raw_df", "processed_df", "dataset_meta", "target"):
+    for key in ("raw_df", "processed_df", "dataset_meta", "target", "pipeline"):
         st.session_state[key] = None
     st.session_state.history, st.session_state.snapshots = [], []
+    st.session_state.prep_recipe_pre, st.session_state.prep_recipe_post = [], []
     st.session_state.visited = set()
     clear_models()
 
 
 def working_df() -> pd.DataFrame | None:
-    """The dataset every downstream step should use (processed if any)."""
     s = st.session_state
     return s.processed_df if s.processed_df is not None else s.raw_df
 
@@ -172,23 +158,50 @@ def clear_models() -> None:
     st.session_state.last_prediction = None
 
 
-# --- Preprocessing history ------------------------------------------------
-
-def push_operation(new_df: pd.DataFrame, record: dict[str, Any]) -> None:
-    """Commit a preprocessing result and remember how to undo it."""
+def push_deterministic(new_df: pd.DataFrame, record: dict[str, Any]) -> None:
     s = st.session_state
+    at = datetime.now().strftime("%H:%M:%S")
     s.snapshots.append(s.processed_df)
-    s.history.append({**record, "at": datetime.now().strftime("%H:%M:%S")})
+    s.history.append({**record, "at": at})
+    s.prep_recipe_pre.append({**record, "at": at})
     s.processed_df = new_df
     _invalidate_models_after_data_change()
+    _invalidate_pipeline()
+
+
+def push_statistical(record: dict[str, Any]) -> None:
+    s = st.session_state
+    at = datetime.now().strftime("%H:%M:%S")
+    s.snapshots.append(s.processed_df)
+    s.history.append({**record, "at": at})
+    s.prep_recipe_post.append({**record, "at": at})
+    _invalidate_models_after_data_change()
+    _invalidate_pipeline()
+
+
+def push_operation(new_df: pd.DataFrame, record: dict[str, Any]) -> None:
+    push_deterministic(new_df, record)
 
 
 def undo_operation() -> None:
     s = st.session_state
-    if s.snapshots:
+    if not s.snapshots:
+        return
+    last = s.history[-1]
+    at = last.get("at")
+    if s.prep_recipe_post and s.prep_recipe_post[-1].get("at") == at:
+        s.prep_recipe_post.pop()
+    elif s.prep_recipe_pre and s.prep_recipe_pre[-1].get("at") == at:
+        s.prep_recipe_pre.pop()
         s.processed_df = s.snapshots.pop()
         s.history.pop()
         _invalidate_models_after_data_change()
+        _invalidate_pipeline()
+        return
+    s.processed_df = s.snapshots.pop()
+    s.history.pop()
+    _invalidate_models_after_data_change()
+    _invalidate_pipeline()
 
 
 def reset_processing() -> None:
@@ -196,7 +209,9 @@ def reset_processing() -> None:
     if s.raw_df is not None:
         s.processed_df = s.raw_df.copy()
     s.history, s.snapshots = [], []
+    s.prep_recipe_pre, s.prep_recipe_post = [], []
     _invalidate_models_after_data_change()
+    _invalidate_pipeline()
 
 
 def _invalidate_models_after_data_change() -> None:
@@ -208,10 +223,19 @@ def _invalidate_models_after_data_change() -> None:
         flash("warning", "The data changed, so previously trained models were cleared.")
 
 
-# --- Flash messages (toasts that survive a rerun) -------------------------
+def _invalidate_pipeline() -> None:
+    st.session_state.pipeline = None
+
+
+def set_pipeline(pipeline: dict[str, Any] | None) -> None:
+    st.session_state.pipeline = pipeline
+
+
+def current_pipeline() -> dict[str, Any] | None:
+    return st.session_state.pipeline
+
 
 def flash(kind: str, message: str) -> None:
-    """Queue a toast. kind: "success" | "info" | "warning" | "error"."""
     st.session_state.flash.append((kind, message))
 
 
