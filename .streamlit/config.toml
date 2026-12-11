@@ -1,0 +1,62 @@
+# =============================================================================
+#  Quarry - Streamlit theme
+#  "Tech SaaS" palette (WCAG 2.2 verified). Do not introduce new hues here:
+#  every colour below is one of the six palette tokens, or a transparent
+#  tint (rgba) of one of them.
+#
+#    Carbon   #101114  main text, dark sidebar
+#    Mist     #EEF0F2  app background, text on dark surfaces
+#    Electric #2547E8  primary (buttons, links, active states)
+#    Violet   #5F31C4  secondary (accents, charts, step indicators)
+#    Lime     #C6F04A  energy accent (success, done steps) - ALWAYS Carbon text
+#    Steel    #55606D  secondary text, borders, disabled states
+#
+#  Requires Streamlit >= 1.50 for the [theme.sidebar] section, `font` URLs,
+#  heading weights and radius options. Older versions ignore unknown keys,
+#  and assets/styles.css re-applies the essentials anyway.
+# =============================================================================
+
+[theme]
+base = "light"
+primaryColor = "#2547E8"
+backgroundColor = "#EEF0F2"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#101114"
+linkColor = "#2547E8"
+borderColor = "rgba(85, 96, 109, 0.28)"   # Steel tint
+showWidgetBorder = true
+baseRadius = "10px"
+buttonRadius = "10px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+headingFontWeights = [800, 700, 700, 600, 600, 600]
+codeFont = "monospace"
+dataframeHeaderBackgroundColor = "#EEF0F2"
+chartCategoricalColors = ["#2547E8", "#5F31C4", "#C6F04A", "#55606D"]
+
+# Built-in alerts (st.info / st.success / st.warning / st.error), used by
+# modules/explore.py, mapped onto the palette. Text keeps >= 4.5:1 contrast.
+blueBackgroundColor = "rgba(37, 71, 232, 0.08)"     # Electric tint
+blueTextColor = "#2547E8"
+greenBackgroundColor = "rgba(198, 240, 74, 0.35)"   # Lime tint
+greenTextColor = "#101114"
+yellowBackgroundColor = "rgba(95, 49, 196, 0.08)"   # Violet tint
+yellowTextColor = "#5F31C4"
+redBackgroundColor = "#101114"                      # Carbon
+redTextColor = "#EEF0F2"
+
+[theme.sidebar]
+backgroundColor = "#101114"
+secondaryBackgroundColor = "rgba(238, 240, 242, 0.06)"   # Mist tint
+textColor = "#EEF0F2"
+primaryColor = "#C6F04A"
+borderColor = "rgba(238, 240, 242, 0.12)"   # Mist tint
+
+[client]
+# We ship our own stepper navigation (views/ folder, not pages/).
+showSidebarNavigation = false
+toolbarMode = "minimal"
+
+[server]
+# Keep in sync with MAX_FILE_SIZE in modules/data_loader.py (50 MB). The
+# loader enforces the limit; this only makes the drop zone say the same.
+maxUploadSize = 50
