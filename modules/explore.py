@@ -1,11 +1,15 @@
+
 import io
 import math
+import zlib
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
+from pandas.api import types as pdt
 import seaborn as sns
 import streamlit as st
 
@@ -14,53 +18,122 @@ SECTIONS = [
     "Missing values", "Duplicates", "Charts", "Correlation",
     "Categories", "Target balance",
 ]
-CHARTS = [
-    "Histogram", "Box plot", "Bar chart", "Pie chart", "Scatter plot",
-]
+CHARTS = ["Histogram", "Box plot", "Bar chart", "Pie chart", "Scatter plot"]
 NUMERIC_CHARTS = {"Histogram", "Box plot"}
 CATEGORY_CHARTS = {"Bar chart", "Pie chart"}
 PALETTES = ["deep", "muted", "pastel", "bright", "dark", "colorblind",
             "Set2", "tab10", "viridis", "coolwarm", "rocket", "mako"]
 
-
+# Text values that usually mean "missing" but are not real NaN.
+_PLACEHOLDERS = {"?", "-", "--", "na", "n/a", "nan", "null", "none", "missing",
+                 "unknown", "undefined", "#n/a"}
 
 def _k(key, name):
     return f"{key}_{name}"
 
 
+def _fingerprint(df):
+    """Changes whenever the data changes shape / types / missing count, so every
+    widget key built from it resets (a stored value above a new max would crash)."""
+    raw = repr((list(map(str, df.columns)), [str(t) for t in df.dtypes],
+                len(df), int(df.isna().sum().sum())))
+    return format(zlib.crc32(raw.encode("utf-8")), "x")
+
+
 def _num_cols(df):
-    return df.select_dtypes(include="number").columns.tolist()
+    return [c for c in df.columns
+            if pdt.is_numeric_dtype(df[c]) and not pdt.is_bool_dtype(df[c])]
+
+
+def _dt_cols(df):
+    return [c for c in df.columns if pdt.is_datetime64_any_dtype(df[c])]
 
 
 def _cat_cols(df):
-    return df.select_dtypes(include=["object", "category", "bool", "string"]).columns.tolist()
+    return [c for c in df.columns
+            if pdt.is_bool_dtype(df[c])
+            or not (pdt.is_numeric_dtype(df[c]) or pdt.is_datetime64_any_dtype(df[c]))]
+
+
+def _as_float(s):
+    """float64 series: pd.NA -> NaN, +-inf -> NaN (every chart can draw it)."""
+    return (pd.to_numeric(s, errors="coerce").astype("float64")
+            .replace([np.inf, -np.inf], np.nan))
 
 
 def _clean(s):
-    """Numeric series without inf / NaN (charts cannot draw them)."""
-    return s.replace([np.inf, -np.inf], np.nan).dropna()
+    return _as_float(s).dropna()
+
+
+def _floatify(frame, cols):
+    out = frame.copy()
+    for c in cols:
+        out[c] = _as_float(out[c])
+    return out
+
+
+def _label(value):
+    if value is None or (not isinstance(value, (bytes, np.bytes_)) and pd.isna(value)):
+        return "(missing)"
+    if isinstance(value, (bytes, np.bytes_)):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _arrow_safe(frame):
+    """Streamlit serialises with Arrow, which rejects object columns mixing types."""
+    out = frame.copy()
+    for c in out.columns:
+        s = out[c]
+        if s.dtype == object and s.dropna().map(type).nunique() > 1:
+            out[c] = s.astype(str).where(s.notna())
+    return out
+
+
+def _show_df(frame, **kwargs):
+    st.dataframe(_arrow_safe(frame), **kwargs)
+
+
+def _safe_sort(frame, col, ascending):
+    try:
+        return frame.sort_values(col, ascending=ascending, kind="stable")
+    except TypeError:
+        st.warning(f"`{col}` mixes types: it was sorted as text.")
+        order = np.argsort(frame[col].astype(str).to_numpy(), kind="stable")
+        return frame.iloc[order if ascending else order[::-1]]
+
+
+def _single_fig(w, h):
+    fig = Figure(figsize=(w, h))       
+    return fig, fig.subplots()
 
 
 def _grid(n, ncols, w, h):
-    """Create a grid of n subplots with `ncols` columns; rows are computed."""
     ncols = max(1, min(int(ncols), n))
     nrows = math.ceil(n / ncols)
-    fig, axes = plt.subplots(nrows, ncols, figsize=(w * ncols, h * nrows), squeeze=False)
+    fig = Figure(figsize=(w * ncols, h * nrows))
+    axes = fig.subplots(nrows, ncols, squeeze=False)
     flat = axes.ravel()
     for ax in flat[n:]:
         ax.set_visible(False)
     return fig, list(flat[:n])
 
 
+def _rotate_x(ax, angle=45):
+    for lbl in ax.get_xticklabels():
+        lbl.set_rotation(angle)
+        lbl.set_ha("right")
+
+
 def _show_fig(fig, key, name):
-    """Display a matplotlib figure + a PNG download button."""
-    st.pyplot(fig, clear_figure=False)
+    """Render the figure once, show it and offer the same PNG for download."""
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
-    buf.seek(0)
-    st.download_button("Download chart (PNG)", buf, file_name=f"{name}.png",
+    data = buf.getvalue()
+    st.image(data)
+    st.download_button("Download chart (PNG)", data, file_name=f"{name}.png",
                        mime="image/png", key=_k(key, f"dl_{name}"))
-    plt.close(fig)
+    plt.close(fig)     
 
 
 def _download_df(df, label, file_name, key):
@@ -69,32 +142,38 @@ def _download_df(df, label, file_name, key):
 
 
 def _counts(series, top_n, group_other, include_na, order):
-    """value_counts with top-N, optional 'Other' group, optional NaN category."""
+    """value_counts with top-N, optional 'Other' group, optional missing category."""
     vc = series.value_counts(dropna=not include_na)
-    vc.index = vc.index.map(
-        lambda value: (
-            "(missing)"
-            if pd.isna(value)
-            else value.decode("utf-8", errors="replace")
-            if isinstance(value, (bytes, np.bytes_))
-            else str(value)
-        )
-    )
+    vc = vc[vc > 0]                                
+    if vc.empty:
+        return pd.Series(dtype="int64")
+    labels = vc.index.astype(object).map(_label)
+    vc = pd.Series(vc.to_numpy(), index=labels).groupby(level=0, sort=False).sum()
+    vc = vc.sort_values(ascending=False, kind="stable")
+    other = None
+    if len(vc) > top_n:
+        rest = int(vc.iloc[top_n:].sum())
+        vc = vc.head(top_n)
+        other = rest if group_other and rest > 0 else None
     if order == "Label":
-        full = vc.sort_index()
+        vc = vc.sort_index()
     elif order == "Count (asc)":
-        full = vc.sort_values(ascending=True)
-    else:
-        full = vc.sort_values(ascending=False)
-    top = vc.sort_values(ascending=False).head(top_n)
-    rest = vc.sort_values(ascending=False).iloc[top_n:].sum()
-    if order == "Label":
-        top = top.sort_index()
-    elif order == "Count (asc)":
-        top = top.sort_values(ascending=True)
-    if group_other and rest > 0:
-        top = pd.concat([top, pd.Series({"Other": rest})])
-    return top if len(vc) > top_n else full
+        vc = vc.sort_values(ascending=True, kind="stable")
+    if other is not None:
+        vc = pd.concat([vc, pd.Series({"Other": other})])
+    return vc
+
+
+def placeholder_report(df):
+    """Text cells such as '-', 'NA', 'unknown' that are NOT real missing values."""
+    rows = []
+    for c in _cat_cols(df):
+        s = df[c].dropna().astype(str).str.strip().str.lower()
+        hits = s[s.isin(_PLACEHOLDERS)]
+        if len(hits):
+            rows.append({"column": str(c), "count": int(len(hits)),
+                         "tokens": ", ".join(sorted(hits.unique())[:5])})
+    return pd.DataFrame(rows, columns=["column", "count", "tokens"])
 
 
 
@@ -103,9 +182,13 @@ def render_explore(df, target=None, key="exp"):
     if df is None or len(df.columns) == 0:
         st.info("Import a dataset first.")
         return
+    if len(df) == 0:
+        st.info("The dataset has no rows.")
+        return
 
     section = st.radio("Section", SECTIONS, horizontal=True, key=_k(key, "section"))
     st.divider()
+    key = f"{key}_{_fingerprint(df)}"      
     pages = {
         "Overview": _overview,
         "Data view": _data_view,
@@ -125,13 +208,14 @@ def render_explore(df, target=None, key="exp"):
 def _overview(df, key):
     n_rows, n_cols = df.shape
     n_num, n_cat = len(_num_cols(df)), len(_cat_cols(df))
+    n_dt = len(_dt_cols(df))
     miss = int(df.isna().sum().sum())
     dup = int(df.duplicated().sum())
 
     c = st.columns(4)
     c[0].metric("Rows", f"{n_rows:,}")
     c[1].metric("Columns", f"{n_cols:,}")
-    c[2].metric("Numeric / Categorical", f"{n_num} / {n_cat}")
+    c[2].metric("Numeric / Categorical / Date", f"{n_num} / {n_cat} / {n_dt}")
     c[3].metric("Memory", f"{df.memory_usage(deep=True).sum() / 1024**2:.2f} MB")
     c = st.columns(4)
     c[0].metric("Missing cells", f"{miss:,}", f"{miss / max(df.size, 1) * 100:.2f}% of cells", delta_color="off")
@@ -155,16 +239,25 @@ def _overview(df, key):
         if len(s) > 2 and s.nunique() > 2:
             sk = s.skew()
             if abs(sk) > skew_thr:
-                obs.append(f"`{col}` is skewed (skewness = {sk:.2f}): look at the histogram, consider a transform or outlier handling.")
+                obs.append(f"`{col}` is skewed (skewness = {sk:.2f}): look at the histogram, "
+                           "consider a transform or outlier handling.")
     for col in df.columns:
         if df[col].nunique(dropna=True) <= 1:
-            obs.append(f"`{col}` is constant (at most one distinct value): it carries no information, consider dropping it.")
+            obs.append(f"`{col}` is constant (at most one distinct value): it carries no "
+                       "information, consider dropping it.")
         pct = df[col].isna().mean() * 100
         if pct > miss_thr:
-            obs.append(f"`{col}` has {pct:.1f}% missing values: imputation may be unreliable, consider dropping the column.")
+            obs.append(f"`{col}` has {pct:.1f}% missing values: imputation may be unreliable, "
+                       "consider dropping the column.")
     for col in _cat_cols(df):
-        if df[col].nunique() > card_thr:
-            obs.append(f"`{col}` has {df[col].nunique()} categories: One-Hot encoding would create too many columns.")
+        n_unique = df[col].nunique()
+        if n_unique > card_thr:
+            obs.append(f"`{col}` has {n_unique} categories: One-Hot encoding would create "
+                       "too many columns.")
+    ph = placeholder_report(df)
+    for _, r in ph.iterrows():
+        obs.append(f"`{r['column']}` contains {r['count']} placeholder text value(s) "
+                   f"({r['tokens']}) that are not counted as missing.")
     if dup:
         obs.append(f"{dup} duplicate rows found: check the Duplicates section.")
     if obs:
@@ -174,44 +267,64 @@ def _overview(df, key):
         st.success("Nothing suspicious detected with the current thresholds.")
 
 
+
 def _data_view(df, key):
-    c = st.columns([2, 1, 1])
-    mode = c[0].radio("Rows to show", ["Head", "Tail", "Random sample", "Row range"],
-                      horizontal=True, key=_k(key, "dv_mode"))
-    total = len(df)
-    if mode == "Row range":
-        start = c[1].number_input("From row", 0, max(total - 1, 0), 0, key=_k(key, "dv_start"))
-        end = c[2].number_input("To row (excluded)", 1, total, min(10, total), key=_k(key, "dv_end"))
-        view = df.iloc[int(start):int(end)]
-    else:
-        n = c[1].number_input("How many rows", 1, max(total, 1), min(5, total), key=_k(key, "dv_n"))
-        if mode == "Head":
-            view = df.head(int(n))
-        elif mode == "Tail":
-            view = df.tail(int(n))
+    row1, row2 = st.container(), st.container()
+
+    with row2:
+        c = st.columns([3, 2, 1, 1])
+        cols = c[0].multiselect("Columns", df.columns.tolist(), default=df.columns.tolist(),
+                                key=_k(key, "dv_cols"))
+        sort_col = c[1].selectbox("Sort by", ["(none)"] + df.columns.tolist(), key=_k(key, "dv_sort"))
+        asc = c[2].checkbox("Ascending", True, key=_k(key, "dv_asc"))
+        only_na = c[3].checkbox("Only rows with missing", False, key=_k(key, "dv_na"))
+
+    base = df[df.isna().any(axis=1)] if only_na else df     # filter BEFORE slicing
+    total = len(base)
+    if total == 0:
+        row1.info("No row matches these filters.")
+        return
+    if not cols:
+        row1.info("Select at least one column.")
+        return
+
+    with row1:
+        c = st.columns([2, 1, 1])
+        mode = c[0].radio("Rows to show", ["Head", "Tail", "Random sample", "Row range"],
+                          horizontal=True, key=_k(key, "dv_mode"))
+        if mode == "Row range":
+            start = int(c[1].number_input("From row", 0, max(total - 1, 0), 0,
+                                          key=_k(key, f"dv_start_{total}")))
+            end = int(c[2].number_input("To row (excluded)", 1, total, min(10, total),
+                                        key=_k(key, f"dv_end_{total}")))
+            if end <= start:
+                st.warning("'To row' must be greater than 'From row'.")
+                return
+            view = base.iloc[start:end]
         else:
-            seed = c[2].number_input("Random seed", 0, 10_000, 42, key=_k(key, "dv_seed"))
-            view = df.sample(int(min(n, total)), random_state=int(seed))
+            n = int(c[1].number_input("How many rows", 1, total, min(5, total),
+                                      key=_k(key, f"dv_n_{total}")))
+            if mode == "Head":
+                view = base.head(n)
+            elif mode == "Tail":
+                view = base.tail(n)
+            else:
+                seed = int(c[2].number_input("Random seed", 0, 10_000, 42, key=_k(key, "dv_seed")))
+                view = base.sample(min(n, total), random_state=seed)
 
-    c = st.columns([3, 2, 1, 1])
-    cols = c[0].multiselect("Columns", df.columns.tolist(), default=df.columns.tolist(), key=_k(key, "dv_cols"))
-    sort_col = c[1].selectbox("Sort by", ["(none)"] + df.columns.tolist(), key=_k(key, "dv_sort"))
-    asc = c[2].checkbox("Ascending", True, key=_k(key, "dv_asc"))
-    only_na = c[3].checkbox("Only rows with missing", False, key=_k(key, "dv_na"))
-
-    if only_na:
-        view = view[view.isna().any(axis=1)]
-    if cols:
-        view = view[cols]
-    if sort_col != "(none)" and sort_col in view.columns:
-        view = view.sort_values(sort_col, ascending=asc)
-    st.caption(f"Showing {len(view):,} of {total:,} rows and {view.shape[1]} of {df.shape[1]} columns.")
-    st.dataframe(view)
+    if sort_col != "(none)":
+        view = _safe_sort(view, sort_col, asc)
+    view = view[cols]
+    st.caption(f"Showing {len(view):,} of {len(df):,} rows"
+               f"{' (rows with missing values only)' if only_na else ''} and "
+               f"{view.shape[1]} of {df.shape[1]} columns. Sorting applies to the rows shown.")
+    _show_df(view)
     _download_df(view, "Download this view (CSV)", "view.csv", _k(key, "dv_dl"))
+
 
 def _types_info(df, key):
     info = pd.DataFrame({
-        "column": df.columns,
+        "column": df.columns.astype(str),
         "dtype": df.dtypes.astype(str).values,
         "non-null": df.notna().sum().values,
         "null": df.isna().sum().values,
@@ -225,7 +338,7 @@ def _types_info(df, key):
     if kinds:
         info = info[info["dtype"].isin(kinds)]
     if search:
-        info = info[info["column"].str.contains(search, case=False, na=False)]
+        info = info[info["column"].str.contains(search, case=False, na=False, regex=False)]
     st.dataframe(info, hide_index=True)
 
     with st.expander("df.info() output"):
@@ -237,68 +350,108 @@ def _types_info(df, key):
                     horizontal=True, key=_k(key, "ti_chart"))
     if view != "Nothing":
         vc = df.dtypes.astype(str).value_counts()
-        fig, ax = plt.subplots(figsize=(5, 3.5))
+        fig, ax = _single_fig(5, 3.5)
+        colors = sns.color_palette("deep", len(vc))
         if view == "Bar chart":
-            ax.bar(vc.index, vc.values, color=sns.color_palette("deep", len(vc)))
+            ax.bar(vc.index, vc.values, color=colors)
             ax.set_ylabel("columns")
         else:
-            ax.pie(vc.values, labels=vc.index, autopct="%1.0f%%", colors=sns.color_palette("deep", len(vc)))
+            ax.pie(vc.values, labels=vc.index, autopct="%1.0f%%", colors=colors)
         ax.set_title("Column types")
         _show_fig(fig, key, "dtypes")
 
 
-# Names shown to the user -> type names understood by apply_type_changes().
-_PROPOSAL_TYPES = {"float": "numeric (coerce errors to NaN)", "integer": "integer",
+
+_PROPOSAL_TYPES = {"float": "numeric", "integer": "integer",
                    "datetime": "datetime", "boolean": "boolean"}
 _DATE_PATTERN = r"^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}"
+_QUOTES = r'^[\'"]+|[\'"]+$'
+_LEADING_ZERO = r"^[+-]?0\d+$"
+
+
+def _to_datetime(s):
+    try:
+        return pd.to_datetime(s, errors="coerce", format="mixed")
+    except TypeError:                               # pandas < 2
+        return pd.to_datetime(s, errors="coerce")
+
+
+def _already_typed(s):
+    return (pdt.is_numeric_dtype(s) or pdt.is_bool_dtype(s)
+            or pdt.is_datetime64_any_dtype(s) or isinstance(s.dtype, pd.CategoricalDtype))
+
+
+def _nonempty_text(s):
+    values = s.dropna().astype(str).str.strip()
+    return values[values != ""]
 
 
 def detect_type_issues(df, min_ratio=0.95):
-    
+    """Columns stored as text whose content is entirely numeric / boolean / date.
+    Only conversions that will succeed with apply_type_changes are proposed."""
     rows = []
     for col in df.columns:
         s = df[col]
-        if pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s) \
-                or pd.api.types.is_datetime64_any_dtype(s) or isinstance(s.dtype, pd.CategoricalDtype):
+        if _already_typed(s):
             continue
-        values = s.dropna().astype(str).str.strip()
-        values = values[values != ""]
+        values = _nonempty_text(s)
         if values.empty:
             continue
-        example, note, proposed, bad = str(values.iloc[0]), "", None, 0
+        example, note, proposed = str(values.iloc[0]), "", None
 
-        numbers = pd.to_numeric(values, errors="coerce")
-        ok = numbers.notna()
-        leading_zero = values.str.match(r"^[+-]?0\d+$").any()      # codes like 007 or 01234
-        if ok.mean() >= min_ratio and not leading_zero:
-            clean = numbers[ok]
-            finite = np.isfinite(clean).all()
-            whole = finite and (clean == clean.round()).all() and clean.abs().max() < 2 ** 53
-            proposed, bad = ("integer" if whole else "float"), int((~ok).sum())
-            if values[ok].nunique() <= 5 and len(values) >= 20:
-                note = f"only {values[ok].nunique()} distinct values: may be a categorical code"
-        elif leading_zero and ok.mean() >= min_ratio:
-            continue                                                  # identifier-like codes: keep as text
+        cleaned = values.str.replace(_QUOTES, "", regex=True).str.strip()
+        numbers = pd.to_numeric(cleaned, errors="coerce")
+        if np.isfinite(numbers).all():
+            if cleaned.str.match(_LEADING_ZERO).any():
+                continue                                  # identifier-like codes: keep as text
+            whole = bool((numbers == numbers.round()).all() and numbers.abs().max() < 2 ** 53)
+            has_missing = len(values) < len(s)
+            proposed = "integer" if whole and not has_missing else "float"
+            if whole and has_missing:
+                note = "has missing values: float keeps imputation simple"
+            if cleaned.nunique() <= 5 and len(values) >= 20:
+                note = (note + "; " if note else "") + \
+                    f"only {cleaned.nunique()} distinct values: may be a categorical code"
         else:
             lowered = values.str.lower()
             if set(lowered.unique()) <= {"true", "false"}:
                 proposed = "boolean"
             elif values.str.match(_DATE_PATTERN).mean() >= min_ratio:
-                sample = values.head(1000)
-                parsed = pd.to_datetime(sample, errors="coerce", format="mixed")
-                if parsed.notna().mean() >= min_ratio:
+                sample = _to_datetime(values.head(1000))
+                if sample.notna().mean() >= min_ratio and _to_datetime(values).notna().all():
                     proposed = "datetime"
-                    bad = int(pd.to_datetime(values, errors="coerce", format="mixed").isna().sum())
                     note = "day/month order is guessed; classifiers cannot use dates directly"
         if proposed:
             rows.append({"Column": str(col), "Current type": str(s.dtype), "Proposed type": proposed,
-                         "Non-convertible": bad, "Example": example, "Note": note})
+                         "Non-convertible": 0, "Example": example, "Note": note})
     return pd.DataFrame(rows, columns=["Column", "Current type", "Proposed type",
                                        "Non-convertible", "Example", "Note"])
 
 
+def near_numeric_report(df, min_ratio=0.9):
+    """Text columns that are mostly numeric but hold a few values that block conversion."""
+    rows = []
+    for col in df.columns:
+        s = df[col]
+        if _already_typed(s):
+            continue
+        values = _nonempty_text(s)
+        if values.empty:
+            continue
+        cleaned = values.str.replace(_QUOTES, "", regex=True).str.strip()
+        ok = np.isfinite(pd.to_numeric(cleaned, errors="coerce"))
+        if ok.all() or ok.mean() < min_ratio:
+            continue
+        bad = values[~ok]
+        rows.append({"Column": str(col), "Numeric %": round(ok.mean() * 100, 1),
+                     "Blocking values": int(len(bad)),
+                     "Examples": ", ".join(map(str, bad.unique()[:5]))})
+    return pd.DataFrame(rows, columns=["Column", "Numeric %", "Blocking values", "Examples"])
+
+
 def type_correction_panel(df, key="exp_types"):
-    
+    """Returns {column: type} when the user applies a conversion, else None."""
+    key = f"{key}_{_fingerprint(df)}"
     st.markdown("**Type correction**")
     proposals = detect_type_issues(df)
     if proposals.empty:
@@ -308,7 +461,7 @@ def type_correction_panel(df, key="exp_types"):
         tick_all = st.toggle("Tick all suggestions", key=_k(key, "tick_all"))
         table = proposals.copy()
         table.insert(0, "Convert", bool(tick_all))
-        signature = abs(hash(tuple(proposals["Column"]) + tuple(proposals["Proposed type"])))
+        signature = zlib.crc32(repr((tuple(proposals["Column"]), tuple(proposals["Proposed type"]))).encode())
         edited = st.data_editor(
             table, hide_index=True, key=_k(key, f"proposals_{signature}_{int(tick_all)}"),
             disabled=[c for c in table.columns if c != "Convert"],
@@ -319,87 +472,77 @@ def type_correction_panel(df, key="exp_types"):
             changes = {r["Column"]: _PROPOSAL_TYPES[r["Proposed type"]] for _, r in accepted.iterrows()}
             try:
                 apply_type_changes(df[list(changes)], changes)      # dry run: fail before committing
-            except ValueError as exc:
+            except (ValueError, TypeError, OverflowError) as exc:
                 st.error(str(exc))
                 return None
             return changes
 
+    near = near_numeric_report(df)
+    if not near.empty:
+        with st.expander("Almost numeric columns (a few values block the conversion)"):
+            _show_df(near)
+            st.caption("Fix or remove these values first, then the column will be proposed.")
+
     with st.expander("Manual conversion", expanded=proposals.empty):
         cols = st.multiselect("Columns to convert", df.columns.tolist(), key=_k(key, "cols"))
-        new_type = st.selectbox("Convert to", ["numeric (coerce errors to NaN)", "integer",
-                                               "category", "text", "datetime", "boolean"],
-                                key=_k(key, "type"))
+        new_type = st.selectbox("Convert to", ["numeric", "integer", "category", "text",
+                                               "datetime", "boolean"], key=_k(key, "type"))
         if cols:
             changes = {c: new_type for c in cols}
             try:
                 preview = apply_type_changes(df[cols], changes)
-            except ValueError as exc:
+            except (ValueError, TypeError, OverflowError) as exc:
                 st.error(str(exc))
                 return None
-            lost = {c: int(preview[c].isna().sum() - df[c].isna().sum()) for c in cols}
-            st.caption("New missing values created by the conversion: "
-                       + ", ".join(f"{c}: {n}" for c, n in lost.items()))
+            st.caption("Conversion is valid. New types: "
+                       + ", ".join(f"{c}: {preview[c].dtype}" for c in cols))
             if st.button("Apply conversion", key=_k(key, "apply")):
                 return changes
     return None
 
 
+def _numeric_text(s):
+    """Text -> cleaned text (quotes / spaces removed, blanks -> NaN) ready for to_numeric."""
+    cleaned = (s.astype("string").str.strip()
+               .str.replace(_QUOTES, "", regex=True).str.strip())
+    blank = cleaned.isna() | cleaned.fillna("").eq("")
+    return cleaned.astype(object).where(~blank, np.nan)
+
 
 def apply_type_changes(df, changes):
+    """Strict conversion: raises ValueError when a value cannot be converted."""
     out = df.copy()
 
     for col, t in changes.items():
+        if col not in out.columns:
+            raise ValueError(f"Unknown column '{col}'.")
+        if t not in ("integer", "category", "text", "datetime", "boolean") and not t.startswith("numeric"):
+            raise ValueError(f"Unknown type '{t}' for column '{col}'.")
 
         if t.startswith("numeric") or t == "integer":
-
-            # Clean quotation marks and spaces
-            cleaned = (
-                out[col]
-                .astype("string")
-                .str.strip()
-                .str.replace(r'^[\'"]+|[\'"]+$', '', regex=True)
-                .str.strip()
-            )
-
-            # Preserve missing and empty values
-            missing_mask = out[col].isna() | cleaned.eq("")
-            cleaned = cleaned.mask(missing_mask)
-
-            # Convert to numeric
-            converted = pd.to_numeric(cleaned, errors="coerce")
-
-            # Detect invalid values
-            invalid_mask = ~missing_mask & converted.isna()
-
-            if invalid_mask.any():
-                examples = out.loc[invalid_mask, col].head(10).tolist()
-                raise ValueError(
-                    f"Cannot convert column '{col}' to numeric. "
-                    f"Invalid values: {examples}"
-                )
+            src = out[col]
+            cleaned = _numeric_text(src)
+            converted = pd.to_numeric(cleaned, errors="coerce").astype("float64")
+            present = cleaned.notna()
+            invalid = present & (converted.isna() | np.isinf(converted.fillna(0)))
+            if invalid.any():
+                examples = src.loc[invalid].head(10).tolist()
+                raise ValueError(f"Cannot convert column '{col}' to numeric. "
+                                 f"Invalid values: {examples}")
 
             if t == "integer":
-
-                # Reject real decimal values
                 fractional = converted.notna() & (converted % 1 != 0)
-
                 if fractional.any():
-                    examples = out.loc[fractional, col].head(10).tolist()
-                    raise ValueError(
-                        f"Column '{col}' contains decimal values: {examples}. "
-                        "Use Numeric instead."
-                    )
-
-                try:
-                    out[col] = converted.astype("Int64")
-                except (TypeError, ValueError, OverflowError):
-                    raise ValueError(
-                        f"Column '{col}' contains values outside "
-                        "the supported Integer range."
-                    ) from None
-
+                    examples = src.loc[fractional].head(10).tolist()
+                    raise ValueError(f"Column '{col}' contains decimal values: {examples}. "
+                                     "Use Numeric instead.")
+                if converted.abs().max() >= 2 ** 63:
+                    raise ValueError(f"Column '{col}' contains values outside "
+                                     "the supported Integer range.")
+                out[col] = converted.astype("Int64") if converted.isna().any() \
+                    else converted.astype("int64")
             else:
-                out[col] = converted
+                out[col] = converted        # plain float64: safest for seaborn / sklearn
 
         elif t == "category":
             out[col] = out[col].astype("category")
@@ -408,55 +551,41 @@ def apply_type_changes(df, changes):
             out[col] = out[col].astype(str).where(out[col].notna())
 
         elif t == "datetime":
-            out[col] = pd.to_datetime(out[col], errors="coerce")
+            src = out[col]
+            parsed = _to_datetime(src)
+            blank = src.astype("string").str.strip().eq("").fillna(False)
+            bad = src.notna() & parsed.isna() & ~blank
+            if bad.any():
+                raise ValueError(f"Cannot convert column '{col}' to datetime. "
+                                 f"Invalid values: {src.loc[bad].head(10).tolist()}")
+            out[col] = parsed
 
         elif t == "boolean":
-            converted = []
-            invalid = []
-
-            for value in out[col]:
-                if pd.isna(value):
-                    converted.append(pd.NA)
-
-                elif isinstance(value, (bool, np.bool_)):
-                    converted.append(bool(value))
-
-                elif isinstance(value, (int, float, np.integer, np.floating)) and value in (0, 1):
-                    converted.append(bool(value))
-
-                elif isinstance(value, str) and value.strip().casefold() in {
-                    "true", "false", "1", "0"
-                }:
-                    converted.append(value.strip().casefold() in {"true", "1"})
-
-                else:
-                    invalid.append(value)
-                    converted.append(pd.NA)
-
-            if invalid:
-                examples = ", ".join(repr(value) for value in invalid[:5])
-                more = " and other values" if len(invalid) > 5 else ""
-
-                raise ValueError(
-                    f"Cannot convert column '{col}' to boolean. "
-                    f"Unsupported value(s): {examples}{more}. "
-                    "Use True, False, 1, 0, or missing values."
-                )
-
-            out[col] = pd.array(converted, dtype="boolean")
+            src = out[col]
+            if pdt.is_bool_dtype(src):
+                out[col] = src.astype("boolean") if src.isna().any() else src.astype(bool)
+                continue
+            if pdt.is_numeric_dtype(src):
+                mapped = src.map({0: False, 1: True})
+                present = src.notna()
+            else:
+                lowered = src.astype("string").str.strip().str.casefold()
+                lowered = lowered.mask(lowered.eq(""))
+                mapped = lowered.map({"true": True, "false": False, "1": True, "0": False})
+                present = lowered.notna()
+            bad = present & mapped.isna()
+            if bad.any():
+                examples = ", ".join(repr(v) for v in src.loc[bad].head(5))
+                more = " and other values" if bad.sum() > 5 else ""
+                raise ValueError(f"Cannot convert column '{col}' to boolean. "
+                                 f"Unsupported value(s): {examples}{more}. "
+                                 "Use True, False, 1, 0, or missing values.")
+            if mapped.isna().any():
+                out[col] = pd.array([None if pd.isna(v) else bool(v) for v in mapped], dtype="boolean")
+            else:
+                out[col] = mapped.astype(bool)
 
     return out
-
-
-
-
-
-
-
-
-
-
-
 
 def _statistics(df, key):
     kind = st.radio("Statistics", ["Numeric summary", "Five-number summary + IQR fences",
@@ -472,12 +601,15 @@ def _statistics(df, key):
         add_var = c[0].checkbox("Variance", False, key=_k(key, "st_var"))
         add_rng = c[1].checkbox("Range (max - min)", False, key=_k(key, "st_rng"))
         if cols:
-            d = df[cols].describe(percentiles=[p / 100 for p in pct]).T
+            data = _floatify(df[cols], cols)
+            d = data.describe(percentiles=[p / 100 for p in pct]).T
             if add_var:
-                d["variance"] = df[cols].var()
+                d["variance"] = data.var()
             if add_rng:
                 d["range"] = d["max"] - d["min"]
             st.dataframe(d)
+        else:
+            st.info("No numeric column selected.")
 
     elif kind.startswith("Five-number"):
         cols = st.multiselect("Columns", num, default=num, key=_k(key, "st_cols_5"))
@@ -496,18 +628,18 @@ def _statistics(df, key):
                          "Q3": q3, "max": s.max(), "IQR": iqr, "lower fence": lo,
                          "upper fence": hi, "outliers (IQR)": int(((s < lo) | (s > hi)).sum())})
         st.dataframe(pd.DataFrame(rows), hide_index=True)
-        st.caption("Fences = Q1 - factor x IQR and Q3 + factor x IQR. A binary column has an IQR of 0 or 1, "
-                   "so its outlier count is meaningless (see the warning in TP1 step 5).")
+        st.caption("Fences = Q1 - factor x IQR and Q3 + factor x IQR. A binary column has an IQR "
+                   "of 0 or 1, so its outlier count is meaningless.")
 
     elif kind == "Categorical summary":
         cols = st.multiselect("Columns", cat, default=cat, key=_k(key, "st_cols_cat"))
         if cols:
-            st.dataframe(df[cols].describe().T)
+            _show_df(df[cols].describe().T)
         else:
             st.info("No categorical column selected.")
     else:
-        d = df.describe(include="all").T
-        st.dataframe(d)
+        _show_df(df.describe(include="all").T)
+
 
 
 def _missing(df, key):
@@ -528,13 +660,19 @@ def _missing(df, key):
         "dtype": [str(df[c_].dtype) for c_ in cols],
         "missing": [int(df[c_].isna().sum()) for c_ in cols],
         "missing %": [round(df[c_].isna().mean() * 100, 2) for c_ in cols],
-    })
+    }, columns=["column", "dtype", "missing", "missing %"])
     if only:
         tab = tab[tab["missing"] > 0]
     tab = tab[tab["missing %"] >= thr].sort_values("missing", ascending=False)
     st.dataframe(tab, hide_index=True)
     if tab.empty:
         st.success("No column matches (no missing values with these filters).")
+
+    ph = placeholder_report(df)
+    if not ph.empty:
+        st.warning("Some text values look like missing values but are not counted above "
+                   "(they are real strings).")
+        st.dataframe(ph, hide_index=True)
 
     chart = st.radio("Chart", ["Nothing", "Bar chart", "Pie (one column)"],
                      horizontal=True, key=_k(key, "ms_chart"))
@@ -544,26 +682,29 @@ def _missing(df, key):
         as_pct = c[1].checkbox("Show %", True, key=_k(key, "ms_pct"))
         color = c[2].selectbox("Palette", PALETTES, key=_k(key, "ms_pal"))
         vals = tab["missing %"] if as_pct else tab["missing"]
-        fig, ax = plt.subplots(figsize=(7, max(3, 0.35 * len(tab))) if horiz else (max(6, 0.5 * len(tab)), 4))
+        fig, ax = _single_fig(*((7, max(3, 0.35 * len(tab))) if horiz else (max(6, 0.5 * len(tab)), 4)))
         pal = sns.color_palette(color, len(tab))
         if horiz:
-            ax.barh(tab["column"], vals, color=pal)
+            ax.barh(tab["column"].astype(str), vals, color=pal)
             ax.invert_yaxis()
             ax.set_xlabel("missing %" if as_pct else "missing values")
         else:
-            ax.bar(tab["column"], vals, color=pal)
+            ax.bar(tab["column"].astype(str), vals, color=pal)
             ax.set_ylabel("missing %" if as_pct else "missing values")
-            plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
+            _rotate_x(ax)
         ax.set_title("Missing values per column")
         _show_fig(fig, key, "missing_bar")
     elif chart == "Pie (one column)" and cols:
         col = st.selectbox("Column", cols, key=_k(key, "ms_piecol"))
         m = int(df[col].isna().sum())
-        fig, ax = plt.subplots(figsize=(4, 4))
-        ax.pie([m, len(df) - m], labels=["missing", "present"], autopct="%1.1f%%",
-               colors=["#d9534f", "#5bc0de"], startangle=90)
-        ax.set_title(col)
-        _show_fig(fig, key, "missing_pie")
+        if m == 0 or m == len(df):
+            st.info("Nothing to compare: the column is " + ("complete." if m == 0 else "entirely missing."))
+        else:
+            fig, ax = _single_fig(4, 4)
+            ax.pie([m, len(df) - m], labels=["missing", "present"], autopct="%1.1f%%",
+                   colors=["#d9534f", "#5bc0de"], startangle=90)
+            ax.set_title(str(col))
+            _show_fig(fig, key, "missing_pie")
 
     st.subheader("Inspect the rows of one column")
     with_na = [c_ for c_ in df.columns if df[c_].isna().any()]
@@ -571,10 +712,9 @@ def _missing(df, key):
         c = st.columns([2, 1])
         col = c[0].selectbox("Column", with_na, key=_k(key, "ms_inspect"))
         n = c[1].number_input("Rows to show", 1, 1000, 10, key=_k(key, "ms_inspect_n"))
-        st.dataframe(df[df[col].isna()].head(int(n)))
+        _show_df(df[df[col].isna()].head(int(n)))
     else:
         st.caption("No column has missing values.")
-
 
 
 def _duplicates(df, key):
@@ -596,18 +736,22 @@ def _duplicates(df, key):
         st.success("No duplicate rows with these settings.")
         return
     c = st.columns(2)
-    n = c[0].number_input("Rows to display", 1, max(n_dup, 1), min(20, n_dup), key=_k(key, "du_n"))
+    n = c[0].number_input("Rows to display", 1, max(n_dup, 1), min(20, n_dup),
+                          key=_k(key, f"du_n_{n_dup}"))      # n_dup in the key: max changes with "Keep"
     sort_adjacent = c[1].checkbox("Put identical rows next to each other", True, key=_k(key, "du_sort"))
     dups = df[mask]
     if sort_adjacent:
-        dups = dups.sort_values(subset or df.columns.tolist(), kind="stable")
-    st.dataframe(dups.head(int(n)))
+        try:
+            dups = dups.sort_values(subset or df.columns.tolist(), kind="stable")
+        except TypeError:
+            st.caption("Rows could not be grouped (a column mixes types).")
+    _show_df(dups.head(int(n)))
     _download_df(dups, "Download duplicate rows (CSV)", "duplicates.csv", _k(key, "du_dl"))
 
     chart = st.radio("Chart", ["Nothing", "Bar chart", "Pie chart"], horizontal=True, key=_k(key, "du_chart"))
     if chart != "Nothing":
         vals = [len(df) - n_dup, n_dup]
-        fig, ax = plt.subplots(figsize=(4.5, 3.5))
+        fig, ax = _single_fig(4.5, 3.5)
         if chart == "Pie chart":
             ax.pie(vals, labels=["unique", "duplicate"], autopct="%1.1f%%", colors=["#5bc0de", "#d9534f"])
         else:
@@ -616,21 +760,32 @@ def _duplicates(df, key):
         _show_fig(fig, key, "duplicates")
 
 
+def _hue_choices(df):
+    out = []
+    for c in df.columns:
+        try:
+            if df[c].nunique(dropna=True) <= 20:
+                out.append(c)
+        except TypeError:          # unhashable values
+            continue
+    return out
+
 
 def _charts(df, key):
     num, cat = _num_cols(df), _cat_cols(df)
     chart = st.selectbox("Chart type", CHARTS, key=_k(key, "chart_type"))
 
     with st.expander("Appearance", expanded=False):
-        c = st.columns(4)
+        c = st.columns(5)
         w = c[0].slider("Width per plot", 3.0, 14.0, 5.5, 0.5, key=_k(key, "w"))
         h = c[1].slider("Height per plot", 2.0, 10.0, 4.0, 0.5, key=_k(key, "h"))
         ncols = c[2].number_input("Plots per row", 1, 6, 2, key=_k(key, "ncols"))
         grid = c[3].checkbox("Grid lines", True, key=_k(key, "grid"))
+        palette = c[4].selectbox("Palette", PALETTES, key=_k(key, "palette"))
         title = st.text_input("Custom title (empty = automatic)", key=_k(key, "title"))
-    ap = dict(w=w, h=h, ncols=ncols, palette="deep", grid=grid, title=title)
+    ap = dict(w=w, h=h, ncols=int(ncols), palette=palette, grid=grid, title=title)
 
-    hue_choices = [c_ for c_ in df.columns if df[c_].nunique(dropna=True) <= 20]
+    hue_choices = _hue_choices(df)
 
     if chart in NUMERIC_CHARTS:
         if not num:
@@ -647,6 +802,8 @@ def _charts(df, key):
         if layout.startswith("One"):
             hue_opt = c[1].selectbox("Color / group by", ["(none)"] + hue_choices, key=_k(key, "hue"))
             hue = None if hue_opt == "(none)" else hue_opt
+            if hue in cols:
+                st.caption(f"`{hue}` is also plotted: no grouping is applied to that plot.")
         o = _numeric_options(chart, key, hue)
         _draw_numeric(df, chart, cols, layout, hue, o, ap, key)
 
@@ -664,6 +821,7 @@ def _charts(df, key):
 
     elif chart == "Scatter plot":
         _draw_scatter(df, num, hue_choices, ap, key)
+
 
 def _numeric_options(chart, key, hue):
     o = {}
@@ -693,23 +851,25 @@ def _numeric_options(chart, key, hue):
 
 
 def _draw_numeric(df, chart, cols, layout, hue, o, ap, key):
-    sns.set_palette(ap["palette"])
     one_plot = layout.startswith("All")
     if one_plot:
-        fig, axes = plt.subplots(1, 1, figsize=(ap["w"] * 1.6, ap["h"] * 1.2))
-        axes = [axes]
-        targets = [cols]
+        fig, ax = _single_fig(ap["w"] * 1.6, ap["h"] * 1.2)
+        axes, targets = [ax], [list(cols)]
     else:
         fig, axes = _grid(len(cols), ap["ncols"], ap["w"], ap["h"])
         targets = [[c_] for c_ in cols]
 
     for ax, group in zip(axes, targets):
         name = group[0] if len(group) == 1 else None
+        h = hue if (hue and name and hue not in group) else None
         try:
-            data = df[group].replace([np.inf, -np.inf], np.nan)
-            if hue:
-                data = df[group + [hue]].replace([np.inf, -np.inf], np.nan)
-            _one_numeric_plot(ax, chart, data, group, name, hue, o)
+            data = _floatify(df[group + ([h] if h else [])], group)
+            if h:
+                data = data.dropna(subset=[h])
+                data[h] = data[h].astype(str)
+            if data[group].dropna(how="all").empty:
+                raise ValueError("no numeric value to draw")
+            _one_numeric_plot(ax, chart, data, group, name, h, o, ap["palette"])
         except Exception as e:  # e.g. KDE of a constant column
             ax.text(0.5, 0.5, f"Cannot draw: {e}", ha="center", va="center", wrap=True, transform=ax.transAxes)
             ax.set_axis_off()
@@ -724,65 +884,39 @@ def _draw_numeric(df, chart, cols, layout, hue, o, ap, key):
     _show_fig(fig, key, chart.split(" ")[0].lower())
 
 
-def _one_numeric_plot(ax, chart, data, group, name, hue, o):
-    wide = data[group] if not hue else data
+def _one_numeric_plot(ax, chart, data, group, name, hue, o, palette):
+    color = sns.color_palette(palette)[0]
     if chart == "Histogram":
         kwargs = dict(bins=o["bins"], stat=o["stat"], kde=o["kde"], cumulative=o["cumulative"], ax=ax)
         if hue:
-            sns.histplot(data=data, x=name, hue=hue, multiple=o["multiple"], **kwargs)
+            sns.histplot(data=data, x=name, hue=hue, multiple=o["multiple"], palette=palette, **kwargs)
         elif name:
-            sns.histplot(data=data, x=name, **kwargs)
+            sns.histplot(data=data, x=name, color=color, **kwargs)
         else:
-            sns.histplot(data=data[group], element="step", common_norm=False, **kwargs)
+            sns.histplot(data=data[group], element="step", common_norm=False, palette=palette, **kwargs)
         if o["logy"]:
             ax.set_yscale("log")
         if o["lines"] and name:
             _mean_median(ax, data[name])
-    elif chart == "Density (KDE)":
-        kw = dict(bw_adjust=o["bw"], fill=o["fill"], ax=ax)
-        if hue:
-            sns.kdeplot(data=data, x=name, hue=hue, **kw)
-        elif name:
-            sns.kdeplot(data=data, x=name, **kw)
-        else:
-            sns.kdeplot(data=data[group], **kw)
-        if o["lines"] and name:
-            _mean_median(ax, data[name])
-    elif chart == "ECDF":
-        kw = dict(complementary=o["complementary"], ax=ax)
-        if hue:
-            sns.ecdfplot(data=data, x=name, hue=hue, **kw)
-        elif name:
-            sns.ecdfplot(data=data, x=name, **kw)
-        else:
-            sns.ecdfplot(data=data[group], **kw)
     elif chart == "Box plot":
         horiz = o["orient"] == "horizontal"
-        kw = dict(whis=o["whis"], notch=o["notch"], ax=ax, orient="h" if horiz else "v")
+        orient = "h" if horiz else "v"
+        kw = dict(whis=o["whis"], notch=o["notch"], ax=ax, orient=orient)
         if hue and name:
             if horiz:
-                sns.boxplot(data=data, x=name, y=hue, **kw)
+                sns.boxplot(data=data, x=name, y=hue, palette=palette, **kw)
             else:
-                sns.boxplot(data=data, x=hue, y=name, **kw)
+                sns.boxplot(data=data, x=hue, y=name, palette=palette, **kw)
         else:
-            sns.boxplot(data=data[group], **kw)
+            sns.boxplot(data=data[group], color=color, **kw)
         if o["points"]:
-            sk = dict(color="black", alpha=0.35, size=2, ax=ax, orient="h" if horiz else "v")
+            pts = data.sample(min(len(data), 2000), random_state=0)
+            sk = dict(color="black", alpha=0.35, size=2, ax=ax, orient=orient)
             if hue and name:
-                (sns.stripplot(data=data, x=name, y=hue, **sk) if horiz else sns.stripplot(data=data, x=hue, y=name, **sk))
+                (sns.stripplot(data=pts, x=name, y=hue, **sk) if horiz
+                 else sns.stripplot(data=pts, x=hue, y=name, **sk))
             else:
-                sns.stripplot(data=data[group], **sk)
-    elif chart == "Violin plot":
-        horiz = o["orient"] == "horizontal"
-        inner = None if o["inner"] == "none" else o["inner"]
-        kw = dict(inner=inner, ax=ax, orient="h" if horiz else "v")
-        if hue and name:
-            if horiz:
-                sns.violinplot(data=data, x=name, y=hue, **kw)
-            else:
-                sns.violinplot(data=data, x=hue, y=name, **kw)
-        else:
-            sns.violinplot(data=data[group], **kw)
+                sns.stripplot(data=pts[group], **sk)
 
 
 def _mean_median(ax, s):
@@ -806,24 +940,15 @@ def _draw_category(df, chart, cols, ap, key):
     if chart == "Bar chart":
         opt["horizontal"] = c[0].checkbox("Horizontal bars", False, key=_k(key, "barh"))
         opt["labels"] = c[1].checkbox("Value labels", True, key=_k(key, "barlab"))
-    elif chart == "Pie chart":
-        opt["angle"] = c[0].slider("Start angle", 0, 360, 90, key=_k(key, "angle"))
     else:
-        opt["angle"] = c[0].slider("Start angle", 0, 360, 90, key=_k(key, "angle_d"))
-        opt["ring"] = c[1].slider("Ring thickness", 0.1, 0.9, 0.4, 0.05, key=_k(key, "ring"))
+        opt["angle"] = c[0].slider("Start angle", 0, 360, 90, key=_k(key, "angle"))
 
     fig, axes = _grid(len(cols), ap["ncols"], ap["w"], ap["h"])
     for ax, col in zip(axes, cols):
         vc = _counts(df[col], top_n, other, include_na, order)
         if vc.empty:
-            ax.text(
-                0.5,
-                0.5,
-                "No values available to display",
-                ha="center",
-                va="center",
-                transform=ax.transAxes,
-            )
+            ax.text(0.5, 0.5, "No values available to display", ha="center", va="center",
+                    transform=ax.transAxes)
             ax.set_axis_off()
             continue
         colors = sns.color_palette(ap["palette"], len(vc))
@@ -832,20 +957,19 @@ def _draw_category(df, chart, cols, ap, key):
             if opt["horizontal"]:
                 bars = ax.barh(vc.index.astype(str), vals.values, color=colors)
                 ax.invert_yaxis()
+                ax.set_xlabel("%" if pct else "count")
             else:
                 bars = ax.bar(vc.index.astype(str), vals.values, color=colors)
-                plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
+                _rotate_x(ax)
+                ax.set_ylabel("%" if pct else "count")
             if opt["labels"]:
                 ax.bar_label(bars, labels=[f"{v:.1f}%" if pct else f"{int(v)}" for v in vals.values], fontsize=8)
-            ax.set_ylabel("%" if pct and not opt["horizontal"] else "count")
+            ax.grid(ap["grid"], alpha=0.3)
         else:
-            wedge = dict(width=opt["ring"]) if chart == "Donut chart" else None
             ax.pie(vc.values, labels=vc.index.astype(str), colors=colors, startangle=opt["angle"],
-                   autopct="%1.1f%%" if pct else None, wedgeprops=wedge, textprops={"fontsize": 8})
+                   autopct="%1.1f%%" if pct else None, textprops={"fontsize": 8})
             ax.axis("equal")
         ax.set_title(ap["title"] or f"{chart}: {col}")
-        if chart == "Bar chart":
-            ax.grid(ap["grid"], alpha=0.3)
     fig.tight_layout()
     _show_fig(fig, key, chart.split(" ")[0].lower())
 
@@ -867,8 +991,13 @@ def _draw_scatter(df, num, hue_choices, ap, key):
     if x == y:
         st.warning("Choose different columns for the X and Y axes.")
         return
-    data = df[[x, y] + ([hue_opt] if hue_opt != "(none)" and hue_opt not in (x, y) else [])]
-    data = data.replace([np.inf, -np.inf], np.nan).dropna()
+    hue = None if hue_opt == "(none)" else hue_opt
+    if hue in (x, y):
+        st.caption("The color column is also an axis: no coloring applied.")
+        hue = None
+    data = _floatify(df[[x, y] + ([hue] if hue else [])], [x, y]).dropna()
+    if hue:
+        data[hue] = data[hue].astype(str)
     if "X" in logs:
         data = data[data[x] > 0]
     if "Y" in logs:
@@ -881,12 +1010,12 @@ def _draw_scatter(df, num, hue_choices, ap, key):
         return
     if len(data) > max_pts:
         data = data.sample(max_pts, random_state=0)
-    sns.set_palette(ap["palette"])
-    fig, ax = plt.subplots(figsize=(ap["w"] * 1.4, ap["h"] * 1.2))
-    sns.scatterplot(data=data, x=x, y=y, hue=None if hue_opt == "(none)" else hue_opt,
+    fig, ax = _single_fig(ap["w"] * 1.4, ap["h"] * 1.2)
+    sns.scatterplot(data=data, x=x, y=y, hue=hue, palette=ap["palette"] if hue else None,
+                    color=None if hue else sns.color_palette(ap["palette"])[0],
                     alpha=alpha, s=size, ax=ax)
     if reg:
-        sns.regplot(data=data, x=x, y=y, scatter=False, color="black", ax=ax)
+        sns.regplot(data=data, x=x, y=y, scatter=False, color="black", ci=None, ax=ax)
     if "X" in logs:
         ax.set_xscale("log")
     if "Y" in logs:
@@ -896,33 +1025,8 @@ def _draw_scatter(df, num, hue_choices, ap, key):
     _show_fig(fig, key, "scatter")
 
 
-def _draw_line(df, num, ap, key):
-    if not num:
-        st.warning("No numeric column.")
-        return
-    c = st.columns(3)
-    x = c[0].selectbox("X axis", ["(row index)"] + df.columns.tolist(), key=_k(key, "ln_x"))
-    ys = c[1].multiselect("Y attributes", num, default=num[:1], key=_k(key, "ln_y"))
-    max_pts = int(c[2].number_input("Max points", 100, 200_000, 5000, key=_k(key, "ln_max")))
-    if not ys:
-        st.info("Select at least one Y attribute.")
-        return
-    data = df.copy()
-    if x != "(row index)":
-        data = data.sort_values(x)
-    data = data.head(max_pts)
-    xs = data.index if x == "(row index)" else data[x]
-    fig, ax = plt.subplots(figsize=(ap["w"] * 1.6, ap["h"] * 1.2))
-    for y in ys:
-        ax.plot(xs, data[y], label=y)
-    ax.legend()
-    ax.set_xlabel(x)
-    ax.set_title(ap["title"] or "Line plot")
-    ax.grid(ap["grid"], alpha=0.3)
-    _show_fig(fig, key, "line")
-
-
 def draw_pair(df, num, hue_choices, ap, key):
+    """Pair plot (not listed in CHARTS; kept for callers that use it)."""
     if len(num) < 2:
         st.warning("Need at least two numeric columns.")
         return
@@ -934,20 +1038,24 @@ def draw_pair(df, num, hue_choices, ap, key):
     if len(cols) < 2:
         st.info("Select at least two attributes.")
         return
-    hue = None if hue_opt == "(none)" else hue_opt
-    data = df[cols + ([hue] if hue and hue not in cols else [])]
-    if len(data) > max_pts:
-        data = data.sample(max_pts, random_state=0)
-    data = data.replace([np.inf, -np.inf], np.nan).dropna()
+    hue = None if hue_opt == "(none)" or hue_opt in cols else hue_opt
+    data = _floatify(df[cols + ([hue] if hue else [])], cols).dropna()
+    if hue:
+        data[hue] = data[hue].astype(str)
     if data.empty:
         st.warning("No complete rows are available for the selected pair plot attributes.")
         return
-    g = sns.pairplot(data, hue=hue, diag_kind=diag, palette=ap["palette"] if hue else None,
-                     plot_kws={"alpha": 0.5, "s": 15})
+    if len(data) > max_pts:
+        data = data.sample(max_pts, random_state=0)
+    try:
+        g = sns.pairplot(data, hue=hue, diag_kind=diag, palette=ap["palette"] if hue else None,
+                         plot_kws={"alpha": 0.5, "s": 15})
+    except Exception as exc:       # e.g. KDE of a constant column
+        st.warning(f"Cannot draw the pair plot: {exc}")
+        return
     if ap["title"]:
         g.figure.suptitle(ap["title"], y=1.02)
     _show_fig(g.figure, key, "pairplot")
-
 
 
 def correlation(df, key):
@@ -957,19 +1065,29 @@ def correlation(df, key):
         return
     c = st.columns([3, 1])
     cols = c[0].multiselect("Attributes", num, default=num[:15], key=_k(key, "co_cols"))
-    method = c[1].radio("Method", ["pearson"], key=_k(key, "co_method"))
+    method = c[1].radio("Method", ["pearson", "spearman"], key=_k(key, "co_method"))
     if len(cols) < 2:
         st.info("Select at least two attributes.")
         return
+    data = _floatify(df[cols], cols)
+    constant = [c_ for c_ in cols if data[c_].nunique(dropna=True) < 2]
+    if constant:
+        st.warning(f"Constant column(s) have no correlation and are left out: {', '.join(map(str, constant))}.")
+        cols = [c_ for c_ in cols if c_ not in constant]
+        if len(cols) < 2:
+            st.info("Fewer than two non-constant attributes remain.")
+            return
+        data = data[cols]
+
     c = st.columns(5)
     annot = c[0].checkbox("Show numbers", True, key=_k(key, "co_annot"))
     tri = c[1].checkbox("Lower triangle only", False, key=_k(key, "co_tri"))
     cmap = c[2].selectbox("Colors", ["coolwarm", "RdBu_r", "vlag", "viridis", "magma"], key=_k(key, "co_cmap"))
     dec = int(c[3].number_input("Decimals", 0, 4, 2, key=_k(key, "co_dec")))
     size = c[4].slider("Figure size", 4, 16, 8, key=_k(key, "co_size"))
-    corr = df[cols].replace([np.inf, -np.inf], np.nan).corr(method=method)
-    mask = np.triu(np.ones_like(corr, dtype=bool)) if tri else None
-    fig, ax = plt.subplots(figsize=(size, size * 0.85))
+    corr = data.corr(method=method)
+    mask = np.triu(np.ones_like(corr, dtype=bool), k=1) if tri else None   # keep the diagonal
+    fig, ax = _single_fig(size, size * 0.85)
     sns.heatmap(corr, annot=annot, fmt=f".{dec}f", cmap=cmap, vmin=-1, vmax=1, mask=mask,
                 square=True, linewidths=0.4, ax=ax)
     ax.set_title(f"Correlation matrix ({method})")
@@ -978,7 +1096,8 @@ def correlation(df, key):
     thr = st.number_input("List pairs with absolute correlation above", 0.0, 1.0, 0.9, 0.05, key=_k(key, "co_thr"))
     pairs = corr.where(np.triu(np.ones(corr.shape, dtype=bool), k=1)).stack().reset_index()
     pairs.columns = ["attribute 1", "attribute 2", "correlation"]
-    pairs = pairs[pairs["correlation"].abs() >= thr].sort_values("correlation", key=abs, ascending=False)
+    pairs = pairs[pairs["correlation"].abs() >= thr].sort_values(
+        "correlation", key=lambda s: s.abs(), ascending=False)
     if pairs.empty:
         st.success(f"No pair above {thr}.")
     else:
@@ -987,7 +1106,6 @@ def correlation(df, key):
                    "consider dropping one of them.")
     with st.expander("Correlation matrix as a table"):
         st.dataframe(corr.round(dec))
-
 
 
 def categories(df, key):
@@ -1002,13 +1120,16 @@ def categories(df, key):
     top_n = int(c[1].number_input("Top N", 1, 500, 20, key=_k(key, "ca_top")))
     inc_na = c[2].checkbox("Include missing", True, key=_k(key, "ca_na"))
     vc = df[col].value_counts(dropna=not inc_na)
-    tab = pd.DataFrame({"value": vc.index.map(lambda v: "(missing)" if pd.isna(v) else v).astype(str),
+    vc = vc[vc > 0]                                    # unused category levels
+    tab = pd.DataFrame({"value": vc.index.astype(object).map(_label).astype(str),
                         "count": vc.values})
-    tab["%"] = (tab["count"] / tab["count"].sum() * 100).round(2)
+    tab["%"] = (tab["count"] / max(tab["count"].sum(), 1) * 100).round(2)
     tab["cumulative %"] = tab["%"].cumsum().round(2)
+    present = df[col].value_counts()
+    present = present[present > 0]
     m = st.columns(3)
     m[0].metric("Distinct values", int(df[col].nunique(dropna=True)))
-    m[1].metric("Most frequent", str(tab["value"].iloc[0]) if len(tab) else "-")
+    m[1].metric("Most frequent", _label(present.index[0]) if len(present) else "-")
     m[2].metric("Missing", int(df[col].isna().sum()))
     st.dataframe(tab.head(top_n), hide_index=True)
     _download_df(tab, "Download full table (CSV)", f"value_counts_{col}.csv", _k(key, "ca_dl"))
@@ -1016,23 +1137,38 @@ def categories(df, key):
                "they appear as separate rows and may need correcting.")
 
 
-
 def target_balance(df, key, target):
     options = df.columns.tolist()
     idx = options.index(target) if target in options else len(options) - 1
     col = st.selectbox("Target column", options, index=idx, key=_k(key, "tb_col"))
     s = df[col]
-    if pd.api.types.is_numeric_dtype(s) and s.nunique() > 20:
-        st.warning(f"`{col}` looks continuous ({s.nunique()} distinct values). Classification needs a discrete target: "
-                   "use 'Discretize target' in the preprocessing phase.")
-        fig, ax = plt.subplots(figsize=(6, 3.5))
+    n_missing = int(s.isna().sum())
+
+    if pdt.is_numeric_dtype(s) and not pdt.is_bool_dtype(s) and s.nunique() > 20:
+        st.warning(f"`{col}` looks continuous ({s.nunique()} distinct values). Classification needs a "
+                   "discrete target: use 'Discretize target' in the preprocessing phase.")
+        fig, ax = _single_fig(6, 3.5)
         sns.histplot(_clean(s), bins=30, ax=ax)
         ax.set_title(f"Distribution of {col}")
         _show_fig(fig, key, "target_hist")
         return
-    vc = s.value_counts(dropna=False)
-    tab = pd.DataFrame({"class": vc.index.map(lambda v: "(missing)" if pd.isna(v) else v).astype(str),
-                        "count": vc.values})
+
+    if n_missing:
+        st.error(f"{n_missing} row(s) have no value for the target. Splitting will fail until "
+                 "they are handled in Preprocessing.")
+    vc = s.value_counts(dropna=True)
+    vc = vc[vc > 0]
+    if len(vc) < 2:
+        st.error("The target has a single class: classification needs at least two.")
+        return
+    if vc.min() < 2:
+        st.warning("A class has only 1 row: the stratified split is disabled.")
+    if len(vc) > 50:
+        st.warning(f"{len(vc)} classes: this looks like an identifier, not a class label. "
+                   "Showing the 50 largest.")
+        vc = vc.head(50)
+
+    tab = pd.DataFrame({"class": vc.index.astype(object).map(_label).astype(str), "count": vc.values})
     tab["%"] = (tab["count"] / tab["count"].sum() * 100).round(2)
     c = st.columns(3)
     ratio = vc.max() / max(vc.min(), 1)
@@ -1046,11 +1182,13 @@ def target_balance(df, key, target):
     kind = st.radio("Chart", ["Bar chart", "Pie chart", "Donut chart"], horizontal=True, key=_k(key, "tb_chart"))
     pal = st.selectbox("Palette", PALETTES, key=_k(key, "tb_pal"))
     colors = sns.color_palette(pal, len(tab))
-    fig, ax = plt.subplots(figsize=(5.5, 4))
+    fig, ax = _single_fig(5.5, 4)
     if kind == "Bar chart":
         bars = ax.bar(tab["class"], tab["count"], color=colors)
         ax.bar_label(bars, labels=[f"{p}%" for p in tab["%"]])
         ax.set_ylabel("count")
+        if len(tab) > 6:
+            _rotate_x(ax)
     else:
         ax.pie(tab["count"], labels=tab["class"], colors=colors, autopct="%1.1f%%", startangle=90,
                wedgeprops=dict(width=0.45) if kind == "Donut chart" else None)

@@ -12,9 +12,6 @@ import pandas as pd
 DEMO_MODE: bool = False
 
 
-# ===========================================================================
-# Fake dataset (Iris-like, with defects so preprocessing has visible effects)
-# ===========================================================================
 _PROFILE = {
     "setosa": [(5.0, 0.35), (3.4, 0.38), (1.5, 0.17), (0.25, 0.10)],
     "versicolor": [(5.9, 0.52), (2.8, 0.31), (4.3, 0.47), (1.33, 0.20)],
@@ -43,9 +40,6 @@ def demo_dataset() -> pd.DataFrame:
     return _iris_like()
 
 
-# ===========================================================================
-# Mirror of modules/preprocessing.py (registry with fake, simplistic techniques)
-# ===========================================================================
 def _need(columns: list[str] | None) -> list[str]:
     if not columns:
         raise ValueError("Select at least one column to apply this technique.")
@@ -163,9 +157,6 @@ PREPROCESSING_OPS: list[dict[str, Any]] = [
 ]
 
 
-# ===========================================================================
-# Mirror of modules/classifiers.py
-# ===========================================================================
 _DEPTH = {"name": "max_depth", "label": "Max depth", "widget": "slider",
           "min": 1, "max": 20, "step": 1, "default": 5}
 _SPLIT = {"name": "min_samples_split", "label": "Min samples to split", "widget": "slider",
@@ -275,9 +266,6 @@ def predict_one(model: Any, input_row: dict[str, Any]) -> dict[str, Any]:
     return {"label": winner, "probabilities": {c: round(float(p), 4) for c, p in probs}}
 
 
-# ===========================================================================
-# Mirror of modules/evaluation.py
-# ===========================================================================
 def compute_metrics(y_true: list[Any], y_pred: list[Any], labels: list[str]) -> dict[str, Any]:
     idx = {lab: i for i, lab in enumerate(labels)}
     cm = np.zeros((len(labels), len(labels)), dtype=int)
@@ -298,9 +286,6 @@ def compute_metrics(y_true: list[Any], y_pred: list[Any], labels: list[str]) -> 
             "confusion_matrix": cm.tolist(), "report": report}
 
 
-# ===========================================================================
-# Mirror of modules/prediction.py
-# ===========================================================================
 def input_schema(df: pd.DataFrame, features: list[str]) -> list[dict[str, Any]]:
     fields = []
     for f in features:

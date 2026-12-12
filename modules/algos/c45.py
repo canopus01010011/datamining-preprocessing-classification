@@ -1,6 +1,4 @@
-"""C4.5-style decision tree using scikit-learn's entropy criterion.
-/
-"""
+
 
 from __future__ import annotations
 

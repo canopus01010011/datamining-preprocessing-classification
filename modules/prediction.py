@@ -33,9 +33,6 @@ import numpy as np
 import pandas as pd
 
 
-# ===========================================================================
-# Input form
-# ===========================================================================
 def _nice_step(col: pd.Series) -> float:
     """A readable increment for a float column: about 1/100 of its range,
     rounded down to a power of ten (0.01, 0.1, 1, 10...)."""
@@ -140,9 +137,6 @@ def out_of_range(schema: list[dict[str, Any]], input_row: dict[str, Any]) -> lis
     return notes
 
 
-# ===========================================================================
-# Prediction
-# ===========================================================================
 def _clean_row(features: list[str], input_row: dict[str, Any]) -> dict[str, Any]:
     """Check that every feature has a value, and drop numpy types."""
     row = {}

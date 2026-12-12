@@ -70,9 +70,6 @@ PARAMS: list[dict[str, Any]] = [
 ]
 
 
-# ===========================================================================
-# Data structures
-# ===========================================================================
 @dataclass
 class Node:
     """One node of the tree. A leaf has feature = None."""
@@ -110,9 +107,6 @@ class CARTModel:
     feature_importances: dict[str, float] = field(default_factory=dict)
 
 
-# ===========================================================================
-# Impurity measures (vectorised: one row of `counts` per candidate split)
-# ===========================================================================
 def gini(counts: np.ndarray) -> np.ndarray:
     """Gini index of each row of class counts: 1 - sum_c p_c^2."""
     counts = np.atleast_2d(counts).astype(float)
@@ -133,9 +127,6 @@ def entropy(counts: np.ndarray) -> np.ndarray:
 IMPURITY = {"gini": gini, "entropy": entropy}
 
 
-# ===========================================================================
-# Split search
-# ===========================================================================
 def best_split(X: np.ndarray, y: np.ndarray, n_classes: int, criterion: str,
                min_samples_leaf: int) -> tuple[int, float, float] | None:
     """Best binary split of the rows (X, y).
@@ -207,9 +198,6 @@ def _grow(X: np.ndarray, y: np.ndarray, depth: int, cfg: dict[str, Any],
     return node
 
 
-# ===========================================================================
-# Helpers
-# ===========================================================================
 def _check_params(params: dict[str, Any]) -> dict[str, Any]:
     cfg = {
         "criterion": str(params.get("criterion", "gini")),
@@ -266,9 +254,6 @@ def _leaf_of(node: Node, row: np.ndarray) -> Node:
     return node
 
 
-# ===========================================================================
-# Public API (contract with modules/classifiers.py)
-# ===========================================================================
 def train(X_train: pd.DataFrame, y_train: pd.Series, params: dict[str, Any]) -> Any:
     """Fit the model.
 

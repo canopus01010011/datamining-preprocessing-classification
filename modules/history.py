@@ -54,9 +54,6 @@ PREDICTION_COLUMNS = ["#", "Date", "Time", "Dataset", "Model", "Predicted class"
                       "Confidence", "Probabilities", "Input"]
 
 
-# ===========================================================================
-# Pure functions (no Streamlit)
-# ===========================================================================
 def format_params(params: dict[str, Any] | None) -> str:
     """{'k': 5, 'metric': 'euclidean'} -> 'k=5, metric=euclidean'."""
     if not params:
@@ -160,9 +157,6 @@ def _plain(value: Any) -> Any:
     return value.item() if hasattr(value, "item") else value
 
 
-# ===========================================================================
-# Streamlit side
-# ===========================================================================
 def _session():
     import streamlit as st
     st.session_state.setdefault(RUN_KEY, [])
