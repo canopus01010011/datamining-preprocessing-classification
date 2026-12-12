@@ -123,6 +123,28 @@ def test_predict_instance_replays_the_pipeline():
     expect_error(pr.predict_instance, res, {"outlook": "snow", "temp": 25.0, "humidity": 70})
 
 
+def test_c45_dispatch_and_prediction():
+    df = pd.DataFrame({
+        "measurement": [-2.0, -1.0, 1.0, 2.0] * 20,
+        "signal": [-1.5, -0.5, 0.5, 1.5] * 20,
+        "class": ["low", "low", "high", "high"] * 20,
+    })
+    params = {
+        "max_depth": 3,
+        "min_samples_split": 2,
+        "pruning": False,
+    }
+
+    res = classifiers.train_model("c45", df, "class", params, 0.25, [])
+    out = pr.predict_instance(res, {"measurement": -2.0, "signal": -1.5})
+
+    assert any(model["id"] == "c45" for model in classifiers.MODELS)
+    assert res["tree_dot"] and "digraph" in res["tree_dot"]
+    assert out["label"] == "low"
+    assert np.isclose(sum(out["probabilities"].values()), 1.0)
+    assert out["confidence"] == out["probabilities"][out["label"]]
+
+
 # ---- history --------------------------------------------------------------------
 def test_history_records(tmp_path=None):
     import tempfile

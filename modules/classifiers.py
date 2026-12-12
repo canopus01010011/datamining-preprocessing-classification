@@ -4,9 +4,8 @@ modules/classifiers.py - algorithm registry + the two dispatchers.
 Owner: C4.5 + CART teammate (single editor of this file). The KNN owner and
 the Naive Bayes teammate only edit their own file in modules/algos/ and ask
 this owner to register their algorithm.
-Status: KNN is registered and dispatched (implemented by the KNN owner).
-CART is registered and dispatched (own implementation, modules/algos/cart.py).
-Naive Bayes and C4.5 are registered by their owners once implemented.
+Status: KNN, C4.5, and CART are registered and dispatched.
+Naive Bayes is pending implementation.
 Called by: views/modeling.py (train_model) and modules/prediction.py (predict_one).
 
 One file per algorithm, so teammates never edit the same file:
@@ -43,13 +42,17 @@ from typing import Any
 import pandas as pd
 
 from modules import pipeline
-from modules.algos import cart, knn
+from modules.algos import c45, cart, knn
 
 MODELS: list[dict[str, Any]] = [
     {"id": "knn", "label": "K-Nearest Neighbors", "short": "KNN",
      "family": "Instance-based",
      "description": "Predicts the majority class among the k closest training instances.",
      "icon": ":material/hub:", "is_tree": False, "params": knn.PARAMS, "module": knn},
+    {"id": "c45", "label": "C4.5 Decision Tree", "short": "C4.5",
+     "family": "Decision tree",
+     "description": "Entropy-based decision tree (a scikit-learn approximation of C4.5).",
+     "icon": ":material/account_tree:", "is_tree": True, "params": c45.PARAMS, "module": c45},
     {"id": "cart", "label": "CART Decision Tree", "short": "CART",
      "family": "Decision tree",
      "description": "Binary tree built top-down, each split chosen to minimise the Gini impurity.",
@@ -107,6 +110,9 @@ def train_model(model_id: str, split_input: pd.DataFrame, target: str,
     tree_dot = None
     if model_id == "knn":
         out = knn.train(X_train, X_test, y_train, y_test, params, classes)
+    elif model_id == "c45":
+        out = _train_tree_like(c45, X_train, X_test, y_train, y_test, params)
+        tree_dot = c45.export_tree(out["model"], out["features"], out["classes"])
     elif model_id == "cart":
         out = _train_tree_like(cart, X_train, X_test, y_train, y_test, params)
         tree_dot = cart.export_tree(out["model"], out["features"], out["classes"])
@@ -156,6 +162,12 @@ def predict_one(model: Any, input_row: dict[str, Any]) -> dict[str, Any]:
 
     if model_id == "knn":
         return knn.predict(fitted, transformed)
+    if model_id == "c45":
+        X = pd.DataFrame([transformed], columns=fitted["features"])
+        proba = c45.predict_proba(fitted["model"], X).iloc[0]
+        probabilities = {str(c): float(p) for c, p in proba.items()}
+        probabilities = dict(sorted(probabilities.items(), key=lambda kv: kv[1], reverse=True))
+        return {"label": c45.predict(fitted["model"], X)[0], "probabilities": probabilities}
     if model_id == "cart":
         X = pd.DataFrame([transformed], columns=fitted["features"])
         proba = cart.predict_proba(fitted["model"], X).iloc[0]
