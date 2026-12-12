@@ -1,19 +1,3 @@
-"""
-modules/algos/naive_bayes.py - Naive Bayes, the two variants seen in TP 2:
-
-    GaussianNB     continuous numeric features, P(x_i | C) is a normal law
-                   fitted per class (mean, variance).
-    CategoricalNB  discrete features coded 0, 1, ..., K-1 (Label encoding),
-                   P(x_i = k | C) is a smoothed frequency (Laplace when alpha = 1).
-
-Both predict argmax_C  P(C) * prod_i P(x_i | C).
-
-Owner: Naive Bayes teammate. Only you edit this file.
-Called by: the dispatchers in modules/classifiers.py (never by the UI directly).
-The train / test split and every preprocessing step are done before, in
-modules/pipeline.py: this file only receives the already prepared matrices.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

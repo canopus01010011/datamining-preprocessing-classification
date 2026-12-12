@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 from datetime import datetime
 from typing import Any
@@ -232,7 +233,7 @@ def train_model(model_id: str, df: pd.DataFrame, target: str, params: dict[str, 
         raise ValueError("The target column needs at least two different classes.")
     start = time.perf_counter()
     time.sleep(0.4)
-    n_test = max(1, int(round(len(y) * test_size)))
+    n_test = max(1, int(math.ceil(len(y) * test_size)))
     y_test = y.sample(n=n_test, random_state=random_state).tolist()
     acc = {"knn": 0.96, "naive_bayes": 0.93, "c45": 0.90, "cart": 0.94}[model_id]
     if (params.get("max_depth") or 9) < 3:

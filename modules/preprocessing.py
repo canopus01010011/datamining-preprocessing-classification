@@ -12,6 +12,7 @@ _STATISTICAL_OPS = frozenset({
     "minmax",
     "zscore",
     "outliers",
+    "discretization",
 })
 
 
@@ -399,6 +400,42 @@ def warn_minmax(df: pd.DataFrame, columns: list[str] | None = None,
 
 def warn_zscore(df: pd.DataFrame, columns: list[str] | None = None) -> list[str]:
     return scaling_warnings(df, columns, "zscore")
+
+
+DISCRETIZATION_METHODS = ["Equal width", "Equal frequency"]
+
+
+def discretization(
+    df: pd.DataFrame,
+    columns: list[str] | None = None,
+    bins: int = 4,
+    method: str = "Equal width",
+) -> pd.DataFrame:
+    """Convert numeric columns into ordered interval categories."""
+    if method not in DISCRETIZATION_METHODS:
+        raise ValueError(f"Unknown discretization method '{method}'.")
+    if not isinstance(bins, int) or bins < 2:
+        raise ValueError("The number of bins must be an integer of at least 2.")
+    cols = check_col(df, columns)
+    check_num(df, cols)
+
+    out = df.copy()
+    for c in cols:
+        s = asfloat(out[c], c)
+        if s.dropna().nunique() < bins:
+            raise ValueError(
+                f"Column '{c}' has fewer distinct values than the requested {bins} bins."
+            )
+        if method == "Equal width":
+            out[c] = pd.cut(s, bins=bins, duplicates="drop").astype("object")
+        else:
+            try:
+                out[c] = pd.qcut(s, q=bins, duplicates="drop").astype("object")
+            except ValueError as exc:
+                raise ValueError(
+                    f"Could not discretize '{c}' into {bins} frequency bins."
+                ) from exc
+    return out
 
 
 def clean_cat_val(

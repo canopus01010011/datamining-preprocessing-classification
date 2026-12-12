@@ -30,20 +30,31 @@ def render() -> None:
             apply=None,
         )] + ops
 
-        ui.banner("info", "Two kinds of operations",
-                  "Cleaning steps (type correction, duplicate removal, column drops, missing "
-                  "values with Drop rows) are applied immediately to the working dataset. "
-                  "Encoding, scaling, outlier treatment and Mean/Median/Most frequent "
-                  "imputation are recorded here and fitted after the train/test split, on "
-                  "the training set only.")
+        ui.banner("info", "How preprocessing is applied",
+                  "Live operations change the working dataset immediately. Training-fitted "
+                  "operations are learned on the training split only, which prevents "
+                  "test-data leakage.")
 
-        left, right = st.columns([5, 7], gap="large")
-        with left:
+        c1, c2, c3 = st.columns(3, gap="large")
+        c1.metric("Rows", f"{len(df):,}")
+        c2.metric("Columns", f"{df.shape[1]:,}")
+        c3.metric("Missing cells", f"{int(df.isna().sum().sum()):,}")
+        st.write("")
+
+        types_col, techniques_col = st.columns([5, 7], gap="large")
+        with types_col:
+            type_preview_card(df)
+        with techniques_col:
             op = technique_picker(ops)
-            st.write("")
-            params = parameters_card(op, df)
-        with right:
-            preview_card(op, df, params)
+
+        if op["id"] == "type_correction":
+            parameters_card(op, df)
+        else:
+            parameters_col, preview_col = st.columns([5, 7], gap="large")
+            with parameters_col:
+                params = parameters_card(op, df)
+            with preview_col:
+                preview_card(op, df, params)
 
     history_section()
 
@@ -85,7 +96,7 @@ def type_parameters_card(df: pd.DataFrame) -> None:
 
 
 def type_preview_card(df: pd.DataFrame) -> None:
-    with ui.card("preview"):
+    with ui.card("type-preview"):
         ui.card_title("Current column types",
                       "This is the current dataset state. Choose conversions in the left panel.",
                       "columns")
@@ -217,7 +228,6 @@ def _apply(op: dict, df: pd.DataFrame, params: dict) -> None:
 
 def preview_card(op: dict, df: pd.DataFrame, params: dict) -> None:
     if op["id"] == "type_correction":
-        type_preview_card(df)
         return
     statistical = prep.is_statistical(op["id"], params)
     with ui.card("preview"):

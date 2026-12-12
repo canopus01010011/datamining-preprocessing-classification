@@ -776,14 +776,13 @@ def _charts(df, key):
     chart = st.selectbox("Chart type", CHARTS, key=_k(key, "chart_type"))
 
     with st.expander("Appearance", expanded=False):
-        c = st.columns(5)
+        c = st.columns([3, 3, 3, 3, 4])
         w = c[0].slider("Width per plot", 3.0, 14.0, 5.5, 0.5, key=_k(key, "w"))
         h = c[1].slider("Height per plot", 2.0, 10.0, 4.0, 0.5, key=_k(key, "h"))
         ncols = c[2].number_input("Plots per row", 1, 6, 2, key=_k(key, "ncols"))
         grid = c[3].checkbox("Grid lines", True, key=_k(key, "grid"))
-        palette = c[4].selectbox("Palette", PALETTES, key=_k(key, "palette"))
         title = st.text_input("Custom title (empty = automatic)", key=_k(key, "title"))
-    ap = dict(w=w, h=h, ncols=int(ncols), palette=palette, grid=grid, title=title)
+    ap = dict(w=w, h=h, ncols=int(ncols), palette="deep", grid=grid, title=title)
 
     hue_choices = _hue_choices(df)
 
@@ -1065,7 +1064,7 @@ def correlation(df, key):
         return
     c = st.columns([3, 1])
     cols = c[0].multiselect("Attributes", num, default=num[:15], key=_k(key, "co_cols"))
-    method = c[1].radio("Method", ["pearson", "spearman"], key=_k(key, "co_method"))
+    method = c[1].radio("Method", ["pearson"], key=_k(key, "co_method"))
     if len(cols) < 2:
         st.info("Select at least two attributes.")
         return

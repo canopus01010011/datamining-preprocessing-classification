@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -32,7 +33,7 @@ def split_data(df: pd.DataFrame, target: str, test_size: float) -> dict[str, Any
     y_str = y.astype(str)
     classes = sorted(y_str.unique().tolist())
     n = len(df)
-    n_test = int(round(n * float(test_size)))
+    n_test = int(math.ceil(n * float(test_size)))
     n_test = max(1, min(n - 1, n_test))
 
     stratify = y_str if y_str.value_counts().min() >= 2 else None
@@ -321,6 +322,40 @@ def _fit_outliers(X_train: pd.DataFrame, X_test: pd.DataFrame,
                              "bounds": bounds}
 
 
+def _fit_discretization(X_train: pd.DataFrame, X_test: pd.DataFrame,
+                        params: dict[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
+    columns = [str(c) for c in (params.get("columns") or [])]
+    columns = [c for c in columns if c in X_train.columns]
+    bins = int(params.get("bins", 4))
+    method = params.get("method", "Equal width")
+    if bins < 2:
+        raise ValueError("The number of bins must be at least 2.")
+    edges: dict[str, list[float]] = {}
+    X_train = X_train.copy()
+    X_test = X_test.copy()
+
+    for c in columns:
+        if not pd.api.types.is_numeric_dtype(X_train[c]):
+            raise ValueError(f"'{c}' is not numeric: discretization needs numeric columns.")
+        s = X_train[c].dropna().astype("float64")
+        if s.nunique() < bins:
+            raise ValueError(
+                f"Column '{c}' has fewer distinct values than the requested {bins} bins."
+            )
+        if method == "Equal width":
+            cut, fitted_edges = pd.cut(s, bins=bins, duplicates="drop", retbins=True)
+        elif method == "Equal frequency":
+            cut, fitted_edges = pd.qcut(s, q=bins, duplicates="drop", retbins=True)
+        else:
+            raise ValueError(f"Unknown discretization method '{method}'.")
+        edges[c] = [float(v) for v in fitted_edges]
+        X_train[c] = pd.cut(X_train[c], bins=fitted_edges, include_lowest=True).astype("object")
+        X_test[c] = pd.cut(X_test[c], bins=fitted_edges, include_lowest=True).astype("object")
+
+    return X_train, X_test, {"op_id": "discretization", "columns": columns,
+                             "bins": bins, "method": method, "edges": edges}
+
+
 def fit_pipeline(split_input: pd.DataFrame, target: str, recipe: list[dict[str, Any]],
                  test_size: float) -> dict[str, Any]:
     if split_input is None or split_input.empty:
@@ -396,6 +431,11 @@ def fit_pipeline(split_input: pd.DataFrame, target: str, recipe: list[dict[str, 
 
         if op_id == "outliers":
             X_train, X_test, step = _fit_outliers(X_train, X_test, params)
+            steps.append(step)
+            continue
+
+        if op_id == "discretization":
+            X_train, X_test, step = _fit_discretization(X_train, X_test, params)
             steps.append(step)
             continue
 
@@ -574,6 +614,20 @@ def transform_instance(pipeline: dict[str, Any], row: dict[str, Any]) -> dict[st
                         current[c] = b["mean"]
                     else:
                         current[c] = value
+            continue
+
+        if op_id == "discretization":
+            edges = step.get("edges") or {}
+            for c, fitted_edges in edges.items():
+                if c not in current.columns:
+                    continue
+                value = _transform_row_with_numeric(current.at[0, c], c)
+                interval = pd.cut(
+                    pd.Series([value]),
+                    bins=fitted_edges,
+                    include_lowest=True,
+                ).iloc[0]
+                current[c] = str(interval)
             continue
 
     features = list(pipeline.get("features") or [])

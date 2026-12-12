@@ -128,8 +128,8 @@ def test_type_conversion_failures_are_clean():
     expect_error(explore.apply_type_changes, df, {"a": "integer"})        # decimals -> friendly error
     expect_error(explore.apply_type_changes, df, {"b": "boolean"})
     partial = pd.DataFrame({"v": [str(i) for i in range(39)] + ["n/a"]})
-    row = explore.detect_type_issues(partial).iloc[0]
-    assert row["Non-convertible"] == 1                                    # reported before converting
+    row = explore.near_numeric_report(partial).iloc[0]
+    assert row["Blocking values"] == 1
 
 
 # ---- useless columns -----------------------------------------------------------
@@ -258,14 +258,21 @@ def test_chain_then_classify():
     assert df.equals(original), "the original dataset must stay intact"
     assert current.isna().sum().sum() == 0
 
-    from modules.algos import knn                                       # compatibility with the real KNN
-    result = knn.train(current, "label", {"k": 5, "metric": "euclidean", "weights": "uniform"}, 0.2)
+    from modules import classifiers                                    # compatibility with the real KNN
+    result = classifiers.train_model(
+        "knn",
+        current,
+        "label",
+        {"k": 5, "metric": "euclidean", "weights": "uniform"},
+        0.2,
+        [],
+    )
     assert result["n_train"] + result["n_test"] == len(current)
 
 
 def test_registry_is_consistent():
     ids = [op["id"] for op in p.PREPROCESSING_OPS]
-    assert len(ids) == len(set(ids)) == 8
+    assert len(ids) == len(set(ids)) == 9
     for op in p.PREPROCESSING_OPS:
         assert callable(op["apply"]) and op["params"] is not None
         names = {s["name"] for s in op["params"]}
