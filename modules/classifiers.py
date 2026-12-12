@@ -4,13 +4,12 @@ modules/classifiers.py - algorithm registry + the two dispatchers.
 Owner: C4.5 + CART teammate (single editor of this file). The KNN owner and
 the Naive Bayes teammate only edit their own file in modules/algos/ and ask
 this owner to register their algorithm.
-Status: KNN, C4.5, and CART are registered and dispatched.
-Naive Bayes is pending implementation.
+Status: KNN, Naive Bayes, C4.5, and CART are registered and dispatched.
 Called by: views/modeling.py (train_model) and modules/prediction.py (predict_one).
 
 One file per algorithm, so teammates never edit the same file:
     modules/algos/knn.py          KNN owner (implemented)
-    modules/algos/naive_bayes.py  Naive Bayes teammate (Gaussian + Multinomial)
+    modules/algos/naive_bayes.py  Naive Bayes teammate (GaussianNB + CategoricalNB)
     modules/algos/c45.py          C4.5 + CART teammate
     modules/algos/cart.py         CART (taken by the evaluation / prediction teammate)
 
@@ -42,13 +41,18 @@ from typing import Any
 import pandas as pd
 
 from modules import pipeline
-from modules.algos import c45, cart, knn
+from modules.algos import c45, cart, knn, naive_bayes
 
 MODELS: list[dict[str, Any]] = [
     {"id": "knn", "label": "K-Nearest Neighbors", "short": "KNN",
      "family": "Instance-based",
      "description": "Predicts the majority class among the k closest training instances.",
      "icon": ":material/hub:", "is_tree": False, "params": knn.PARAMS, "module": knn},
+    {"id": "naive_bayes", "label": "Naive Bayes", "short": "NB",
+     "family": "Probabilistic",
+     "description": "Applies Bayes' theorem assuming independent features (GaussianNB or CategoricalNB).",
+     "icon": ":material/casino:", "is_tree": False,
+     "params": naive_bayes.PARAMS, "module": naive_bayes},
     {"id": "c45", "label": "C4.5 Decision Tree", "short": "C4.5",
      "family": "Decision tree",
      "description": "Entropy-based decision tree (a scikit-learn approximation of C4.5).",
@@ -110,6 +114,8 @@ def train_model(model_id: str, split_input: pd.DataFrame, target: str,
     tree_dot = None
     if model_id == "knn":
         out = knn.train(X_train, X_test, y_train, y_test, params, classes)
+    elif model_id == "naive_bayes":
+        out = _train_tree_like(naive_bayes, X_train, X_test, y_train, y_test, params)
     elif model_id == "c45":
         out = _train_tree_like(c45, X_train, X_test, y_train, y_test, params)
         tree_dot = c45.export_tree(out["model"], out["features"], out["classes"])
@@ -162,6 +168,12 @@ def predict_one(model: Any, input_row: dict[str, Any]) -> dict[str, Any]:
 
     if model_id == "knn":
         return knn.predict(fitted, transformed)
+    if model_id == "naive_bayes":
+        X = pd.DataFrame([transformed], columns=fitted["features"])
+        proba = naive_bayes.predict_proba(fitted["model"], X).iloc[0]
+        probabilities = {str(c): float(p) for c, p in proba.items()}
+        probabilities = dict(sorted(probabilities.items(), key=lambda kv: kv[1], reverse=True))
+        return {"label": naive_bayes.predict(fitted["model"], X)[0], "probabilities": probabilities}
     if model_id == "c45":
         X = pd.DataFrame([transformed], columns=fitted["features"])
         proba = c45.predict_proba(fitted["model"], X).iloc[0]
